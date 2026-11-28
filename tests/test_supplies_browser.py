@@ -9,6 +9,7 @@ import shutil
 import threading
 from urllib.parse import urlsplit
 
+import pytest
 from playwright.sync_api import expect, sync_playwright
 
 from app.server import start_server
@@ -926,6 +927,115 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+@pytest.mark.parametrize("viewport", [(1280, 800), (390, 844)])
+def test_future_empty_supply_days_wait_for_review_without_restoring_items(tmp_path, viewport):
+    fixture = json.loads((ROOT / "tests/fixtures/supplies-today.json").read_text(encoding="utf-8"))
+    sunday = {**fixture, "targetDate": "2026-11-29", "serverNow": "2026-11-28T22:00:00Z",
+              "items": [], "state": "NEEDS_REVIEW", "complete": False, "deadlineState": "MISSED",
+              "reasonCode": "SOURCE_INCOMPLETE", "weekPreparations": []}
+    shell = tmp_path / "web"
+    shutil.copytree(ROOT / "web", shell)
+    html = shell / "index.html"
+    html.write_text(html.read_text(encoding="utf-8").replace(
+        '<html ', '<html data-supplies-enabled="true" ', 1), encoding="utf-8")
+    server = start_server(shell, store={"items": []}, state_file=tmp_path / "state.json", port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    origin = f"http://127.0.0.1:{server.server_port}/"
+    response = {"json": sunday}
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            context = browser.new_context(viewport={"width": viewport[0], "height": viewport[1]},
+                                          has_touch=True, service_workers="allow",
+                                          timezone_id="America/Los_Angeles")
+            context.route("https://**/*", lambda route: route.abort())
+            context.route(origin + "api/supplies/today", lambda route: route.fulfill(json=response["json"]))
+            page = context.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.clock.install(time=datetime(2026, 11, 28, 22, tzinfo=timezone.utc))
+            page.goto(origin)
+            page.wait_for_function("navigator.serviceWorker.controller !== null")
+            page.locator("#supplies-button").tap()
+            dialog = page.locator("#supplies-dialog")
+            expect(dialog).to_be_visible()
+            days = dialog.locator("#week-days > li")
+            labels = days.locator(".week-day-status")
+            expect(days).to_have_count(5)
+            assert days.locator("time").evaluate_all("els => els.map(el => el.dateTime)") == [
+                "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]
+            expect(labels).to_have_text(["준비물 확인 중"] * 5)
+            expect(dialog.locator("#supplies-dialog-status")).to_contain_text("확인 필요")
+            expect(dialog.locator("#supplies-list li")).to_have_count(0)
+            expect(days.locator("strong")).to_have_count(0)
+
+            def refresh(payload):
+                response["json"] = payload
+                with page.expect_response(origin + "api/supplies/today") as fetched:
+                    page.clock.fast_forward(31000)
+                fetched.value.finished()
+                expect(dialog.locator("#supplies-dialog-status")).to_contain_text({
+                    "EMPTY": "준비물 없음", "READY": "오늘 준비물 1개", "PENDING": "갱신 대기",
+                    "AUTH_REQUIRED": "키즈노트 재인증 필요", "NEEDS_REVIEW": "확인 필요",
+                }[payload["state"]])
+
+            # Complete decisions and ordinary pending/auth states retain their existing empty wording.
+            for state, complete, reason in [("EMPTY", True, None), ("READY", True, None),
+                                             ("PENDING", False, None), ("AUTH_REQUIRED", False, "SESSION_EXPIRED")]:
+                item = {**fixture["items"][0], "applicableDate": sunday["targetDate"]}
+                refresh({**sunday, "state": state, "complete": complete, "reasonCode": reason,
+                         "deadlineState": "PENDING" if state == "PENDING" else "MISSED",
+                         "items": [item] if state == "READY" else []})
+                expect(labels).to_have_text(["등록된 안내 없음"] * 5)
+
+            verified = {"kind": "PREPARATION", "status": "VERIFIED", "date": "2026-11-30",
+                        "title": "합성 검증 품목", "detail": "예정 · 당일 재확인", "sourceDate": "2026-11-27"}
+            review = {**verified, "status": "REVIEW_REQUIRED", "date": "2026-12-01", "title": "합성 검토 품목"}
+            activity = {"date": "2026-12-02", "title": "합성 행사", "audience": "INCLUDES_ONE",
+                        "preparations": [{"label": "합성 행사 물품", "dueDate": "2026-12-03"}]}
+            other = {**activity, "date": "2026-12-04", "title": "다른 대상 행사", "audience": "OTHER"}
+            refresh({**sunday, "weekPreparations": [verified, review],
+                     "nextMonthlyCalendar": {"month": "2026-12", "status": "AVAILABLE", "events": [activity, other]}})
+            expect(days.nth(0)).to_contain_text("합성 검증 품목")
+            expect(days.nth(0).locator(".week-day-status")).to_have_count(0)
+            expect(days.nth(1).locator(".week-day-status")).to_have_text("확정된 안내 없음")
+            expect(dialog.locator("#week-review-list")).to_contain_text("합성 검토 품목")
+            for offset in (2, 3):
+                expect(days.nth(offset)).to_contain_text("합성 행사")
+                expect(days.nth(offset).locator(".week-day-status")).to_have_count(0)
+            expect(days.nth(4)).not_to_contain_text("다른 대상 행사")
+            expect(days.nth(4).locator(".week-day-status")).to_have_text("준비물 확인 중")
+
+            # The API removes withdrawn or other-scope rows. Never restore a previously displayed item.
+            refresh(sunday)
+            expect(labels).to_have_text(["준비물 확인 중"] * 5)
+            expect(days.locator("strong")).to_have_count(0)
+            expect(dialog.locator("#week-review-list li")).to_have_count(0)
+            expect(dialog).not_to_contain_text("합성 검증 품목")
+            expect(dialog).not_to_contain_text("합성 검토 품목")
+            screenshot_dir = os.environ.get("FAMILY_SUPPLIES_SCREENSHOT_DIR")
+            if screenshot_dir:
+                page.screenshot(path=Path(screenshot_dir) / f"supplies-future-review-{viewport[0]}x{viewport[1]}.png")
+            assert dialog.locator(".dialog-body").evaluate("el => el.scrollWidth === el.clientWidth")
+
+            # Use the API's Seoul date, not the device's date; leave past and today's wording alone.
+            wednesday = {**sunday, "targetDate": "2026-12-02", "serverNow": "2026-12-01T22:00:00Z"}
+            response["json"] = wednesday
+            page.clock.set_system_time(datetime(2026, 12, 1, 22, tzinfo=timezone.utc))
+            page.reload()
+            page.locator("#supplies-button").tap()
+            expect(labels).to_have_text(["등록된 안내 없음", "등록된 안내 없음", "확인 필요",
+                                        "준비물 확인 중", "준비물 확인 중"])
+            assert not errors
+            context.close()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
 
 
 def test_installed_family_profile_updates_without_mixing_shell_files(tmp_path):

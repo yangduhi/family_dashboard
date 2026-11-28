@@ -184,7 +184,10 @@ function weekDayCell(value, data, rows, activities, submissions) {
     cell.append(section);
   }
   if ((today && !data.complete) || (!items.length && !notices.length && (today || (!activities.length && !submissions.length)))) {
-    const label = today ? labelFor(data, "result") : rows.length ? "확정된 안내 없음" : "등록된 안내 없음";
+    // An incomplete daily check cannot confirm that an empty future day has no supplies.
+    const futureReview = value > data.targetDate && data.state === "NEEDS_REVIEW" && !data.complete;
+    const label = today ? labelFor(data, "result") : rows.length ? "확정된 안내 없음" :
+      futureReview ? "준비물 확인 중" : "등록된 안내 없음";
     cell.append(textElement("small", label, "week-day-status"));
   }
   return cell;
