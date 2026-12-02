@@ -1,14 +1,14 @@
-import { DAYCARE_SVG, FIXED_LOCATION, STEP_ILLUSTRATIONS, STEP_META, THEMES } from "./assets.js?release=v26";
-import { createStampAudio } from "./stamp-audio.js?release=v26";
-import { getImageMimeType } from "./media_store.js?release=v26";
-import { getRoutine } from "./routines.js?release=v26";
-import { getRoutineSettings, getRunView, migrateLegacyV1, seoulDateKey, validateStateV2 } from "./routine_state.js?release=v26";
-import { bootstrapDashboard, commitCommand, readState, readMirrorMeta, writeMirrorMeta, restoreInitialState, subscribeToState } from "./routine_store.js?release=v26";
-import { loadRoutineMedia, selectRoutineMedia } from "./routine_media.js?release=v26";
-import { createRoutineSettings } from "./routine_settings.js?release=v26";
-import { createLocalStateSync } from "./local_state_sync.js?release=v26";
-import * as afterSchool from "./after_school_view.js?release=v26";
-import * as routineWeather from "./routine_weather.js?release=v26";
+import { DAYCARE_SVG, FIXED_LOCATION, STEP_ILLUSTRATIONS, STEP_META, THEMES } from "./assets.js?release=v27";
+import { createStampAudio } from "./stamp-audio.js?release=v27";
+import { getImageMimeType } from "./media_store.js?release=v27";
+import { getRoutine } from "./routines.js?release=v27";
+import { getRoutineSettings, getRunView, migrateLegacyV1, seoulDateKey, validateStateV2 } from "./routine_state.js?release=v27";
+import { bootstrapDashboard, commitCommand, readState, readMirrorMeta, writeMirrorMeta, restoreInitialState, subscribeToState } from "./routine_store.js?release=v27";
+import { loadRoutineMedia, selectRoutineMedia } from "./routine_media.js?release=v27";
+import { createRoutineSettings } from "./routine_settings.js?release=v27";
+import { createLocalStateSync } from "./local_state_sync.js?release=v27";
+import * as afterSchool from "./after_school_view.js?release=v27";
+import * as routineWeather from "./routine_weather.js?release=v27";
 
 export const UNDO_HOLD_MS = 1500;
 export const PARENT_HOLD_MS = 3000;

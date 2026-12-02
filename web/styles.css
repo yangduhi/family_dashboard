@@ -1,6 +1,6 @@
 @font-face {
   font-family: "Pretendard Offline";
-  src: url("./fonts/PretendardVariable.woff2?release=v26") format("woff2");
+  src: url("./fonts/PretendardVariable.woff2?release=v27") format("woff2");
   font-weight: 45 920;
   font-style: normal;
   font-display: swap;
@@ -453,6 +453,7 @@ svg {
 }
 
 .weather-zone {
+  --weather-footer-row: 2;
   grid-area: weather;
   container-type: inline-size;
   justify-self: end;
@@ -460,8 +461,8 @@ svg {
   background: var(--weather-card-bg);
   border-radius: var(--radius-lg);
   padding: 10px 14px;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-inline-size: 0;
   border: 1px solid var(--card-border);
@@ -469,7 +470,9 @@ svg {
 
 .weather-main-row {
   display: grid;
+  grid-area: 1 / 1 / var(--weather-footer-row);
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(158px, 0.9fr);
+  grid-template-rows: subgrid;
   align-items: stretch;
   gap: 12px;
   min-inline-size: 0;
@@ -664,6 +667,7 @@ svg {
 
 .weather-footer {
   display: grid;
+  grid-area: var(--weather-footer-row) / 1;
   grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
   align-items: center;
   gap: 6px 8px;
@@ -2145,6 +2149,7 @@ html:is([data-theme="babyshark"], [data-theme="tayo"], [data-theme="numberblocks
 }
 
 @media (max-width: 570px) {
+  .weather-zone { --weather-footer-row: 3; }
   .weather-main-row {
     grid-template-columns: minmax(0, 1fr) minmax(136px, 1fr);
   }

@@ -215,10 +215,10 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             expect(page.locator("#air-grade")).to_have_text("확인 불가")
             expect(page.locator("#commute-09")).to_have_text("등원 체감 8°C 0%")
             expect(page.locator("#commute-16")).to_have_text("하원 체감 11°C 80%")
-            expect(page.locator(".weather-footer").get_by_role("img", name="강수확률")).to_have_count(2)
-            expect(page.locator(".weather-footer")).not_to_contain_text("상일동")
+            expect(page.locator(".weather-zone > .weather-footer").get_by_role("img", name="강수확률")).to_have_count(2)
+            expect(page.locator(".weather-zone > .weather-footer")).not_to_contain_text("상일동")
             expect(page.locator(".weather-zone")).not_to_contain_text("겉옷 챙기기")
-            expect(page.locator(".weather-footer").get_by_role("link")).to_have_count(0)
+            expect(page.locator(".weather-zone > .weather-footer").get_by_role("link")).to_have_count(0)
             expect(page.locator("#hourly-strip strong").first).to_have_text("10°")
             assert button.locator("img").evaluate("el => el.complete && el.naturalWidth > 0")
             sizes = page.evaluate("""() => {

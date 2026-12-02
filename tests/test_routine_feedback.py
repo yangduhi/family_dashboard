@@ -17,7 +17,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import pytest
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -84,7 +84,7 @@ def test_ready3_contains_exactly_three_chimes_and_preserves_original_finale():
 
 
 def test_audio_unlock_commit_delay_three_four_sequence_hidden_and_stop():
-    module_url = (ROOT / "web/stamp-audio.js").as_uri() + "?release=v26"
+    module_url = (ROOT / "web/stamp-audio.js").as_uri() + "?release=v27"
     result = run_js("""
       let clock=0;const starts=[],stops=[],requests=[];
       globalThis.performance={now:()=>clock};globalThis.document={hidden:false};
@@ -118,7 +118,7 @@ def test_audio_unlock_commit_delay_three_four_sequence_hidden_and_stop():
     assert "paper.wav" in starts[5]["name"]
     assert starts[7]["args"][2] == pytest.approx(1.67)
     assert all(cue["running"] for cue in starts)
-    assert all("release=v26" in request for request in result["requests"])
+    assert all("release=v27" in request for request in result["requests"])
     assert result["stops"]
 
 
@@ -155,8 +155,8 @@ def _open_shell(browser, size, theme="babyshark"):
     page.goto("http://synthetic.test/")
     page.evaluate("""async theme => {
       document.documentElement.dataset.theme=theme;
-      window.presentation=await import('/after_school_view.js?release=v26');
-      window.forecast=await import('/routine_weather.js?release=v26');
+      window.presentation=await import('/after_school_view.js?release=v27');
+      window.forecast=await import('/routine_weather.js?release=v27');
       const steps=presentation.AFTER_SCHOOL_STEPS;
       document.querySelector('#cards-grid').innerHTML=steps.map((s,i)=>
         `<article class="step-card ${i?'is-locked':'is-active'}" data-step-id="${s.id}" data-step-state="pending">
@@ -197,7 +197,10 @@ def test_r6_shell_shared_geometry_weather_and_restoration(synthetic_browser, siz
         weather = page.locator(".weather-zone").bounding_box()
         assert header and clock and weather
         assert after["y"] - (header["y"] + header["height"]) < 20
-        assert weather["x"] > clock["x"] + clock["width"]
+        if size[0] <= 840:
+            assert weather["y"] >= clock["y"] + clock["height"] - 1
+        else:
+            assert weather["x"] > clock["x"] + clock["width"]
         assert page.locator(".progress-band").bounding_box() is None
         assert page.locator("[data-forecast-hour]").all_text_contents() == ["6°C", "11°C", "12°C", "8°C"]
         assert "내일 (12월 2일 수요일)" in page.locator("[data-forecast-date]").inner_text()
@@ -217,7 +220,7 @@ def test_r6_shell_shared_geometry_weather_and_restoration(synthetic_browser, siz
         }""")
         assert page.locator(".progress-band").is_visible()
         assert page.locator("#after-school-weather").is_hidden()
-        assert page.locator(".weather-main-row").is_visible()
+        assert page.locator(".weather-zone > .weather-main-row").is_visible()
         assert page.locator("#cards-grid").bounding_box()["y"] == pytest.approx(before["y"], abs=1)
     finally:
         context.close()
@@ -266,7 +269,10 @@ def test_weather_slot_partial_zero_saved_expiry_and_midnight(synthetic_browser):
           weather.fail(weather.beginRequest());
         }""")
         assert page.locator("[data-forecast-hour]").all_text_contents() == ["0°C", "미확인", "미확인", "미확인"]
-        assert page.locator("[data-forecast-range]").inner_text() == "최저 미확인 · 최고 미확인"
+        forecast_range = page.locator("#after-school-weather .weather-tomorrow dl[data-forecast-range]")
+        expect(forecast_range.locator("dt")).to_have_text(["최저", "최고"])
+        expect(forecast_range.locator("dd[data-forecast-low]")).to_have_text("미확인")
+        expect(forecast_range.locator("dd[data-forecast-high]")).to_have_text("미확인")
         assert page.locator("[data-forecast-condition]").inner_text() == "날씨 미확인"
         assert "저장 자료" in page.locator("[data-forecast-source]").inner_text()
         page.evaluate("() => {now+=forecast.FORECAST_MAX_AGE_MS+1;weather.refresh();}")

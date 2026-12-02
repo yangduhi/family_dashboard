@@ -15,6 +15,7 @@ from playwright.sync_api import expect, sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 AFTER = ["shoes_away", "outerwear_away", "bag_away", "wash_hands"]
 WEATHER = {
+    "timezone": "Asia/Seoul",
     "current": {"time": "2026-12-04T17:00", "temperature_2m": 5, "weather_code": 0},
     "daily": {"time": ["2026-12-04", "2026-12-05"], "temperature_2m_min": [1, -2],
               "temperature_2m_max": [5, 9], "weather_code": [0, 3]},
@@ -63,9 +64,7 @@ def screenshot(page, label):
         page.screenshot(path=str(path / f"{label}.png"), animations="disabled")
 
 
-@pytest.mark.parametrize("theme", ["babyshark", "pororo", "tayo", "numberblocks"])
-@pytest.mark.parametrize("size", [(1280, 800), (800, 1280)], ids=["landscape", "portrait"])
-def test_child_parent_design_and_restored_order(browser_and_url, theme, size):
+def open_weather_page(browser_and_url, size):
     browser, url = browser_and_url
     context = browser.new_context(viewport={"width": size[0], "height": size[1]}, timezone_id="Asia/Seoul",
                                   reduced_motion="reduce", service_workers="block")
@@ -73,11 +72,18 @@ def test_child_parent_design_and_restored_order(browser_and_url, theme, size):
     page.set_default_timeout(5500)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
+    page.route("https://**/*", lambda route: route.abort())
     page.route("https://api.open-meteo.com/**", lambda route: route.fulfill(json=WEATHER))
     page.route("https://air-quality-api.open-meteo.com/**", lambda route: route.fulfill(json={}))
-    page.route("https://cdn.jsdelivr.net/**", lambda route: route.abort())
     page.route("**/api/health", lambda route: route.fulfill(status=404))
     page.clock.install(time=datetime(2026, 12, 4, 8, 0, tzinfo=timezone.utc))
+    return context, page, url, errors
+
+
+@pytest.mark.parametrize("theme", ["babyshark", "pororo", "tayo", "numberblocks"])
+@pytest.mark.parametrize("size", [(1280, 800), (800, 1280)], ids=["landscape", "portrait"])
+def test_child_parent_design_and_restored_order(browser_and_url, theme, size):
+    context, page, url, errors = open_weather_page(browser_and_url, size)
     prefix = f"{theme}-{size[0]}x{size[1]}"
     shell = page.locator("#dashboard-shell")
     cards = page.locator("#cards-grid .step-card")
@@ -110,8 +116,12 @@ def test_child_parent_design_and_restored_order(browser_and_url, theme, size):
         header = page.locator(".header-band").bounding_box()
         assert 0 <= boxes[0]["y"] - (header["y"] + header["height"]) <= 55
         clock = page.locator("#clock-home").bounding_box()
-        weather = page.locator("#after-school-weather").bounding_box()
-        assert weather["x"] >= clock["x"] + clock["width"] - 1
+        weather = page.locator(".weather-zone").bounding_box()
+        assert clock and weather
+        if size[0] <= 840:
+            assert weather["y"] >= clock["y"] + clock["height"] - 1
+        else:
+            assert weather["x"] >= clock["x"] + clock["width"] - 1
         screenshot(page, prefix + "-initial")
 
         def stamp(step):
@@ -159,6 +169,147 @@ def test_child_parent_design_and_restored_order(browser_and_url, theme, size):
         expect(page.locator(".progress-band")).to_be_visible()
         expect(page.locator("#after-school-weather")).to_be_hidden()
         expect(page.locator('#cards-grid [aria-current="step"]')).to_have_attribute("data-step-id", "step1")
+        assert not errors, errors
+    finally:
+        context.close()
+
+
+def weather_geometry(page, root):
+    """Measure the visible native layout, including the after-school slot's children."""
+    row = root.locator(":scope > .weather-main-row")
+    footer = root.locator(":scope > .weather-footer")
+    expect(row).to_have_count(1)
+    expect(row).to_be_visible()
+    expect(row).to_have_css("display", "grid")
+    expect(footer).to_have_count(1)
+    expect(footer).to_be_visible()
+    expect(footer).to_have_css("border-top-width", "1px")
+    boxes = {"zone": page.locator(".weather-zone").bounding_box(),
+             "header": page.locator(".header-band").bounding_box(),
+             "clock": page.locator("#clock-home").bounding_box(),
+             "row": row.bounding_box(), "footer": footer.bounding_box()}
+    for column in ("weather-now", "weather-hourly", "weather-tomorrow"):
+        locator = row.locator(f":scope > .{column}")
+        expect(locator).to_have_count(1)
+        expect(locator).to_be_visible()
+        boxes[column] = locator.bounding_box()
+    for name, box in boxes.items():
+        assert box and box["width"] > 0 and box["height"] > 0, (name, box)
+        assert 0 <= box["x"] < box["x"] + box["width"] <= page.viewport_size["width"] + 1, (name, box)
+    assert boxes["footer"]["y"] >= boxes["row"]["y"] + boxes["row"]["height"] - 1
+    return boxes, footer.evaluate("""el => {
+      const s=getComputedStyle(el);
+      return [s.borderTopWidth,s.borderTopStyle,s.borderTopColor,s.paddingTop];
+    }""")
+
+
+@pytest.mark.parametrize("size", [(1280, 800), (800, 1280), (841, 1280), (840, 1280),
+                                 (571, 1280), (570, 1280)], ids=lambda size: f"{size[0]}x{size[1]}")
+def test_production_weather_layout_parity_tomorrow_only_and_restore(browser_and_url, size):
+    context, page, url, errors = open_weather_page(browser_and_url, size)
+    zone = page.locator(".weather-zone")
+    slot = zone.locator("#after-school-weather")
+    native = zone.locator(":scope > .weather-main-row, :scope > .weather-footer")
+    try:
+        page.goto(url)
+        expect(page.locator("#dashboard-shell")).to_have_attribute("data-routine-id", "morning")
+        expect(page.locator("#weather-temp")).to_have_text("5°")
+        expect(page.locator("#weather-temp")).to_be_visible()
+        expect(page.locator("#hourly-strip strong")).to_have_text(["5°", "4°", "3°", "2°"])
+        expect(native).to_have_count(2)
+        for element in native.all():
+            expect(element).to_be_visible()
+        await_fonts = "async () => {await document.fonts.load('400 16px \"Pretendard Offline\"');await document.fonts.ready;}"
+        page.evaluate(await_fonts)
+        morning, morning_line = weather_geometry(page, zone)
+        original_label = zone.get_attribute("aria-label")
+        morning_text = [element.inner_text() for element in native.all()]
+
+        def switch_routine(label, routine_id):
+            open_settings(page)
+            parent = page.locator("#parent-dialog")
+            parent.get_by_role("tab", name=label, exact=True).click()
+            parent.locator("#btn-open-routine").click()
+            expect(parent).to_be_hidden()
+            expect(page.locator("#dashboard-shell")).to_have_attribute("data-routine-id", routine_id)
+
+        def assert_geometry(boxes, line):
+            assert line == morning_line
+            # Positive dimensions above prevent hidden or absent columns passing parity.
+            for name in boxes:
+                for key in ("x", "y", "width", "height"):
+                    assert boxes[name][key] == pytest.approx(morning[name][key], abs=1), (name, key, boxes)
+            clock, card, header = boxes["clock"], boxes["zone"], boxes["header"]
+            assert clock["x"] >= header["x"]
+            assert clock["y"] >= header["y"]
+            if size[0] <= 840:
+                assert card["y"] >= clock["y"] + clock["height"] - 1
+            else:
+                assert clock["y"] + clock["height"] / 2 == pytest.approx(
+                    header["y"] + header["height"] / 2, abs=1)
+                assert card["x"] >= clock["x"] + clock["width"] - 1
+            now, hourly, tomorrow = (boxes[name] for name in ("weather-now", "weather-hourly", "weather-tomorrow"))
+            if size[0] <= 570:
+                assert now["x"] + now["width"] <= tomorrow["x"] + 1
+                assert hourly["y"] >= max(now["y"] + now["height"], tomorrow["y"] + tomorrow["height"]) - 1
+                assert hourly["width"] == pytest.approx(boxes["row"]["width"], abs=1)
+            else:
+                assert now["x"] + now["width"] <= hourly["x"] + 1
+                assert hourly["x"] + hourly["width"] <= tomorrow["x"] + 1
+
+        def assert_accessible_mode(after):
+            for name in ("시간별 기온", "내일", "등원", "하원"):
+                expect(zone.get_by_role("region", name=name, exact=True)).to_have_count(0 if after else 1)
+            for name in ("내일 시간별 기온", "하루 기온"):
+                expect(zone.get_by_role("region", name=name, exact=True)).to_have_count(1 if after else 0)
+            expect(page.get_by_role("region", name="서울 내일 날씨", exact=True)).to_have_count(1 if after else 0)
+
+        assert_geometry(morning, morning_line)
+        assert_accessible_mode(False)
+        switch_routine("하원", "after_school")
+        expect(zone).to_have_attribute("aria-label", "서울 내일 날씨")
+        expect(slot).to_be_visible()
+        expect(slot.locator("[data-forecast-date]")).to_have_attribute("datetime", "2026-12-05")
+        expect(slot.locator("[data-forecast-date]")).to_have_text("내일 (12월 5일 토요일)")
+        expect(slot.locator(".weather-now [data-forecast-condition]")).to_have_text("흐림")
+        expect(slot.locator(".weather-hourly [data-forecast-hour]")).to_have_text(["0°C", "4°C", "9°C", "3°C"])
+        assert slot.locator("[data-forecast-hour]").evaluate_all("items => items.map(el => el.dataset.forecastHour)") == ["9", "12", "15", "18"]
+        forecast_range = slot.locator(".weather-tomorrow dl[data-forecast-range]")
+        expect(forecast_range).to_be_visible()
+        expect(forecast_range.locator("dt")).to_have_text(["최저", "최고"])
+        expect(forecast_range.locator("dd[data-forecast-low]")).to_have_text("-2°C")
+        expect(forecast_range.locator("dd[data-forecast-high]")).to_have_text("9°C")
+        source = slot.locator("[data-forecast-source]")
+        expect(source).to_be_visible()
+        assert source.evaluate("el => Boolean(el.closest('.weather-footer'))")
+        expect(source).to_contain_text("서울 · Open-Meteo")
+        expect(source).to_contain_text("KST")
+        for element in native.all():
+            expect(element).to_be_hidden()
+        for selector in ("#weather-temp", "#weather-cond", "#weather-range", "#date-pill",
+                         "#hourly-strip", "#commute-09", "#commute-16", ".air-badge"):
+            expect(zone.locator(selector)).to_have_count(1)
+            expect(zone.locator(selector)).to_be_hidden()
+        after, after_line = weather_geometry(page, slot)
+        assert_geometry(after, after_line)
+        assert_accessible_mode(True)
+
+        page.reload()
+        expect(page.locator("#dashboard-shell")).to_have_attribute("data-routine-id", "after_school")
+        expect(slot.locator("[data-forecast-hour='9']")).to_have_text("0°C")
+        page.evaluate(await_fonts)
+        restored_after, restored_line = weather_geometry(page, slot)
+        assert_geometry(restored_after, restored_line)
+        assert_accessible_mode(True)
+        switch_routine("등원", "morning")
+        expect(slot).to_be_hidden()
+        expect(zone).to_have_attribute("aria-label", original_label)
+        for element in native.all():
+            expect(element).to_be_visible()
+        assert [element.inner_text() for element in native.all()] == morning_text
+        restored, restored_line = weather_geometry(page, zone)
+        assert_geometry(restored, restored_line)
+        assert_accessible_mode(False)
         assert not errors, errors
     finally:
         context.close()

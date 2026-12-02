@@ -76,16 +76,27 @@ export function ensureTomorrowWeatherSlot(root = document) {
     zone.append(slot);
   }
   if (!slot.querySelector("[data-forecast-date]")) {
-    slot.innerHTML = `<div class="after-school-weather-main">
-      <div class="after-school-weather-current">
-        <time class="after-school-weather-date" data-forecast-date></time>
-        <div class="after-school-weather-condition"><span class="weather-emoji" data-forecast-icon aria-hidden="true"></span>
-          <div><strong data-forecast-condition></strong><div class="after-school-weather-range" data-forecast-range></div></div></div>
+    slot.innerHTML = `<div class="weather-main-row">
+      <div class="weather-now">
+        <div class="weather-date-line"><time class="weather-date" data-forecast-date></time></div>
+        <div class="weather-current">
+          <span class="weather-emoji" data-forecast-icon aria-hidden="true"></span>
+          <strong class="weather-cond" data-forecast-condition></strong>
+        </div>
       </div>
-      <section class="after-school-weather-hours" aria-labelledby="after-school-weather-hours-title">
+      <section class="weather-hourly" aria-labelledby="after-school-weather-hours-title">
         <h2 id="after-school-weather-hours-title">내일 시간별 기온</h2>
         <div class="hourly-strip">${TOMORROW_HOURS.map(hour => `<div class="hourly-cell"><span>${String(hour).padStart(2, "0")}시</span><strong data-forecast-hour="${hour}">미확인</strong></div>`).join("")}</div>
-      </section></div><div class="after-school-weather-source" data-forecast-source></div>`;
+      </section>
+      <section class="weather-tomorrow" aria-labelledby="after-school-range-title">
+        <div class="tomorrow-heading"><h2 id="after-school-range-title">하루 기온</h2></div>
+        <dl class="tomorrow-range" data-forecast-range>
+          <div><dt>최저</dt><dd data-forecast-low></dd></div>
+          <div><dt>최고</dt><dd data-forecast-high></dd></div>
+        </dl>
+      </section>
+    </div>
+    <div class="weather-footer"><small data-forecast-source></small></div>`;
   }
   return slot;
 }
@@ -109,7 +120,8 @@ export function renderTomorrowForecast(report, { root = document, now = Date.now
   slot.querySelector("[data-forecast-condition]").textContent = condition?.text ??
     (hasValues ? "날씨 미확인" : pending ? "예보 확인 중" : "예보 확인 불가");
   const temperature = value => Number.isFinite(value) ? `${Math.round(value)}°C` : "미확인";
-  slot.querySelector("[data-forecast-range]").textContent = `최저 ${temperature(forecast?.min)} · 최고 ${temperature(forecast?.max)}`;
+  slot.querySelector("[data-forecast-low]").textContent = temperature(forecast?.min);
+  slot.querySelector("[data-forecast-high]").textContent = temperature(forecast?.max);
   for (const [index, hour] of TOMORROW_HOURS.entries()) {
     slot.querySelector(`[data-forecast-hour="${hour}"]`).textContent = temperature(forecast?.hourly?.[index]);
   }

@@ -1,6 +1,6 @@
 import {
   createDay, emptyEffects, isValidDateKey, migrateLegacyV1, reduceRoutineCommand, routineError, seoulDateKey, validateStateV2,
-} from "./routine_state.js?release=v26";
+} from "./routine_state.js?release=v27";
 
 export const STATE_DB_NAME = "family_dashboard_state_v2";
 export const STATE_DB_VERSION = 1;
