@@ -17,7 +17,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import pytest
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import sync_playwright
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -84,7 +84,7 @@ def test_ready3_contains_exactly_three_chimes_and_preserves_original_finale():
 
 
 def test_audio_unlock_commit_delay_three_four_sequence_hidden_and_stop():
-    module_url = (ROOT / "web/stamp-audio.js").as_uri() + "?release=v27"
+    module_url = (ROOT / "web/stamp-audio.js").as_uri() + "?release=v28"
     result = run_js("""
       let clock=0;const starts=[],stops=[],requests=[];
       globalThis.performance={now:()=>clock};globalThis.document={hidden:false};
@@ -118,7 +118,7 @@ def test_audio_unlock_commit_delay_three_four_sequence_hidden_and_stop():
     assert "paper.wav" in starts[5]["name"]
     assert starts[7]["args"][2] == pytest.approx(1.67)
     assert all(cue["running"] for cue in starts)
-    assert all("release=v27" in request for request in result["requests"])
+    assert all("release=v28" in request for request in result["requests"])
     assert result["stops"]
 
 
@@ -155,8 +155,7 @@ def _open_shell(browser, size, theme="babyshark"):
     page.goto("http://synthetic.test/")
     page.evaluate("""async theme => {
       document.documentElement.dataset.theme=theme;
-      window.presentation=await import('/after_school_view.js?release=v27');
-      window.forecast=await import('/routine_weather.js?release=v27');
+      window.presentation=await import('/after_school_view.js?release=v28');
       const steps=presentation.AFTER_SCHOOL_STEPS;
       document.querySelector('#cards-grid').innerHTML=steps.map((s,i)=>
         `<article class="step-card ${i?'is-locked':'is-active'}" data-step-id="${s.id}" data-step-state="pending">
@@ -165,12 +164,6 @@ def _open_shell(browser, size, theme="babyshark"):
           <h2 class="step-title">${s.title}</h2><div class="step-action-slot">${i?'<span class="locked-caption">순서 기다리는 중</span>':'<button class="stamp-cta-btn">👆 완료! 도장 찍기</button>'}</div>
         </article>`).join('');
       window.view={activeStepId:'shoes_away',doneCount:0,skippedCount:0,isComplete:false};
-      window.now=Date.parse('2026-12-01T07:10:00Z');
-      window.weather=forecast.createRoutineWeatherController({now:()=>now,positionKey:'seoul'});
-      const target=weather.beginRequest();
-      weather.update({target,positionKey:'seoul',fetchedAt:now,forecast:{
-        daily:{time:['2026-12-02'],weather_code:[1],temperature_2m_min:[4],temperature_2m_max:[12]},
-        hourly:{time:['2026-12-02T09:00','2026-12-02T12:00','2026-12-02T15:00','2026-12-02T18:00'],temperature_2m:[6,11,12,8]}}});
       // Take both mode measurements with the same font metrics.
       await document.fonts.load('400 16px "Pretendard Offline"');
       await document.fonts.ready;
@@ -180,14 +173,13 @@ def _open_shell(browser, size, theme="babyshark"):
 
 @pytest.mark.parametrize("size", [(1280, 800), (800, 1280)])
 @pytest.mark.parametrize("theme", ["babyshark", "pororo", "tayo", "numberblocks"])
-def test_r6_shell_shared_geometry_weather_and_restoration(synthetic_browser, size, theme):
+def test_r6_shell_shared_geometry_and_restoration(synthetic_browser, size, theme):
     context, page = _open_shell(synthetic_browser, size, theme)
     try:
         before = page.locator("#cards-grid").bounding_box()
         assert before
         page.evaluate("""() => {
           presentation.applyRoutineShell({context:{routineId:'after_school'},view,themeId:document.documentElement.dataset.theme});
-          weather.setRoutine('after_school');
         }""")
         after = page.locator("#cards-grid").bounding_box()
         assert after and after["x"] == pytest.approx(before["x"], abs=1)
@@ -202,24 +194,23 @@ def test_r6_shell_shared_geometry_weather_and_restoration(synthetic_browser, siz
         else:
             assert weather["x"] > clock["x"] + clock["width"]
         assert page.locator(".progress-band").bounding_box() is None
-        assert page.locator("[data-forecast-hour]").all_text_contents() == ["6°C", "11°C", "12°C", "8°C"]
-        assert "내일 (12월 2일 수요일)" in page.locator("[data-forecast-date]").inner_text()
-        assert "Open-Meteo" in page.locator("[data-forecast-source]").inner_text()
+        assert page.locator(".weather-zone").count() == 1
+        assert page.locator(".weather-zone > .weather-main-row").is_visible()
         assert page.locator("#after-school-status").inner_text() == ""
         page.evaluate("""() => {
           presentation.applyRoutineShell({context:{routineId:'after_school'},view,announce:true});
-          for(let i=0;i<10;i++) {presentation.applyRoutineShell({context:{routineId:'after_school'},view});weather.refresh();}
+          for(let i=0;i<10;i++) presentation.applyRoutineShell({context:{routineId:'after_school'},view});
         }""")
         assert page.locator("#after-school-status").inner_text() == "신발을 벗고 가지런히 놓아요 · 0개 완료 · 0개 생략"
-        assert page.locator("#after-school-weather").count() == 1
+        assert page.locator("#after-school-weather").count() == 0
         overflow = page.evaluate("""() => [...document.querySelectorAll('#cards-grid,.step-title,.stamp-cta-btn,.header-band,.weather-zone')]
           .some(e=>{const r=e.getBoundingClientRect();return r.x<0||r.y<0||r.right>innerWidth+1||r.bottom>innerHeight+1;})""")
         assert overflow is False
         page.evaluate("""() => {
-          presentation.applyRoutineShell({context:{routineId:'morning'}});weather.setRoutine('morning');
+          presentation.applyRoutineShell({context:{routineId:'morning'}});
         }""")
         assert page.locator(".progress-band").is_visible()
-        assert page.locator("#after-school-weather").is_hidden()
+        assert page.locator("#after-school-weather").count() == 0
         assert page.locator(".weather-zone > .weather-main-row").is_visible()
         assert page.locator("#cards-grid").bounding_box()["y"] == pytest.approx(before["y"], abs=1)
     finally:
@@ -257,38 +248,86 @@ def test_completion_effects_follow_display_order_skip_and_do_not_start_on_render
         context.close()
 
 
-def test_weather_slot_partial_zero_saved_expiry_and_midnight(synthetic_browser):
-    context, page = _open_shell(synthetic_browser, (800, 1280))
-    try:
-        page.evaluate("""() => {
-          presentation.applyRoutineShell({context:{routineId:'after_school'},view});
-          weather.setRoutine('after_school');
-          weather.update({target:weather.beginRequest(),forecast:{
-            daily:{time:['2026-12-02'],weather_code:[999],temperature_2m_min:[12],temperature_2m_max:[4]},
-            hourly:{time:['2026-12-02T09:00','2026-12-02T15:30'],temperature_2m:[0,99]}}});
-          weather.fail(weather.beginRequest());
-        }""")
-        assert page.locator("[data-forecast-hour]").all_text_contents() == ["0°C", "미확인", "미확인", "미확인"]
-        forecast_range = page.locator("#after-school-weather .weather-tomorrow dl[data-forecast-range]")
-        expect(forecast_range.locator("dt")).to_have_text(["최저", "최고"])
-        expect(forecast_range.locator("dd[data-forecast-low]")).to_have_text("미확인")
-        expect(forecast_range.locator("dd[data-forecast-high]")).to_have_text("미확인")
-        assert page.locator("[data-forecast-condition]").inner_text() == "날씨 미확인"
-        assert "저장 자료" in page.locator("[data-forecast-source]").inner_text()
-        page.evaluate("() => {now+=forecast.FORECAST_MAX_AGE_MS+1;weather.refresh();}")
-        assert page.locator("[data-forecast-condition]").inner_text() == "예보 확인 불가"
-        assert page.locator("[data-forecast-hour]").all_text_contents() == ["미확인"] * 4
-        accepted = page.evaluate("""() => {
-          now=Date.parse('2026-12-01T14:59:59Z');
-          const target=weather.beginRequest();now+=2000;weather.refresh();
-          return weather.update({target,forecast:{daily:{time:['2026-12-02'],weather_code:[0]}}});
-        }""")
-        assert accepted is False
-        assert page.locator("[data-forecast-date]").get_attribute("datetime") == "2026-12-03"
-        assert page.locator("[data-forecast-condition]").inner_text() == "예보 확인 불가"
-        assert page.locator("#after-school-weather").count() == 1
-    finally:
-        context.close()
+def test_weather_controller_partial_zero_saved_expiry_and_midnight_without_dom():
+    module = (ROOT / "web/routine_weather.js").as_uri() + "?release=v28"
+    result = run_js("const m=await import(" + json.dumps(module) + ");" + """
+      let now=Date.parse('2026-12-04T10:30:00Z');
+      const writes=[],notices=[];
+      const c=m.createRoutineWeatherController({root:null,now:()=>now,positionKey:'seoul',
+        writeCache:r=>writes.push(r),onTargetChange:t=>notices.push(t)});
+      c.setRoutine('after_school');
+      const accepted=c.update({target:c.beginRequest(),forecast:{
+        daily_units:{weather_code:'wmo code',temperature_2m_min:'°C',temperature_2m_max:'°C'},
+        hourly_units:{temperature_2m:'°C',weather_code:'wmo code',apparent_temperature:'°C',precipitation_probability:'%'},
+        daily:{time:['2026-12-04','2026-12-05','2026-12-06'],
+          weather_code:[0,999,95],temperature_2m_min:[50,12,70],temperature_2m_max:[60,4,80]},
+        hourly:{time:['2026-12-04T09:00','2026-12-05T09:00','2026-12-05T12:30','2026-12-05T15:30','2026-12-06T18:00'],
+          temperature_2m:[90,0,99,99,90],apparent_temperature:[90,0,99,99,90],
+          precipitation_probability:[90,0,99,99,90],weather_code:[95,0,95,95,95]}}});
+      c.fail(c.beginRequest());const saved=c.report();
+      for(let i=0;i<10;i++) c.setRoutine(i%2?'after_school':'morning');
+      const unchanged=c.report();now+=m.FORECAST_MAX_AGE_MS;const boundary=c.report();
+      now++;c.refresh();const expired=c.report();
+      now=Date.parse('2026-12-04T14:59:59Z');const old=c.beginRequest();
+      now+=2000;c.refresh();const rejected=c.update({target:old,forecast:{}});
+      const fresh=c.beginRequest();c.fail(old);const pending=c.beginRequest()===fresh;
+      c.update({target:fresh,forecast:{daily_units:{weather_code:'wmo code'},daily:{time:['2026-12-06'],weather_code:[61]}}});
+      console.log(JSON.stringify({accepted,saved,unchanged,boundary,expired,rejected,pending,
+        final:c.report(),writes:writes.length,notices}));
+    """)
+    assert result["accepted"] is True
+    saved = result["saved"]
+    assert saved["tomorrow"]["hourly"] == [0, None, None, None]
+    assert saved["tomorrow"]["code"] is saved["tomorrow"]["min"] is saved["tomorrow"]["max"] is None
+    assert saved["cached"] is True
+    assert saved["positionKey"] == "seoul"
+    assert saved["expiresAt"] - saved["fetchedAt"] == 10_800_000
+    assert result["unchanged"] == result["boundary"] == saved
+    assert result["expired"] is None
+    assert result["rejected"] is False
+    assert result["pending"] is True
+    assert result["final"]["tomorrow"]["date"] == "2026-12-06"
+    assert result["final"]["tomorrow"]["code"] == 61
+    assert result["writes"] == 2
+    assert [row["date"] for row in result["notices"]] == ["2026-12-05", "2026-12-06"]
+
+
+def test_weather_cache_exact_ttl_location_and_request_ownership_without_dom():
+    module = (ROOT / "web/routine_weather.js").as_uri() + "?release=v28"
+    result = run_js("const m=await import(" + json.dumps(module) + ");" + """
+      let now=Date.parse('2026-12-04T10:30:00Z');
+      const base={source:'Open-Meteo',locationId:'seoul',fetchedAt:now-m.FORECAST_MAX_AGE_MS,
+        tomorrow:{date:'2026-12-05',code:0,min:0,max:9,hourly:[0,null,4,1],
+          byHour:{19:{tempC:0,weatherCode:0}},commute:{9:{feelsLike:0,rain:0}}}};
+      const opts={now,positionKey:'seoul'};
+      const cases=[base,{...base,fetchedAt:base.fetchedAt-1},{...base,fetchedAt:now+1},
+        {...base,locationId:'other'}, {...base,tomorrow:{...base.tomorrow,date:'2026-12-06'}},
+        {...base,expiresAt:now-1}, {...base,source:'other'}, {...base,fetchedAt:'0'}];
+      const read=cases.map(row=>m.readCachedTomorrow(row,opts));
+      const writes=[];
+      const c=m.createRoutineWeatherController({root:null,now:()=>now,positionKey:'seoul',
+        cache:base,writeCache:r=>writes.push(r)});
+      const old=c.beginRequest();c.setPosition('other');const fresh=c.beginRequest();
+      const stale=c.update({target:old,positionKey:'seoul',forecast:{tomorrow:base.tomorrow}});
+      c.fail(old);const owns=c.beginRequest()===fresh;
+      const accepted=c.update({target:fresh,positionKey:'other',forecast:{tomorrow:base.tomorrow}});
+      c.fail(c.beginRequest());const saved=c.report();
+      c.setPosition('seoul');const noCrossLocation=c.report();c.destroy();
+      console.log(JSON.stringify({read,stale,owns,accepted,saved,noCrossLocation,writes:writes.length,
+        disposed:c.beginRequest()}));
+    """)
+    first = result["read"][0]
+    assert first["cached"] is True
+    assert first["expiresAt"] - first["fetchedAt"] == 10_800_000
+    assert first["tomorrow"]["byHour"]["19"] == {"tempC": 0, "weatherCode": 0}
+    assert first["tomorrow"]["commute"]["9"] == {"feelsLike": 0, "rain": 0}
+    assert result["read"][1:] == [None] * 7
+    assert result["stale"] is False
+    assert result["owns"] is result["accepted"] is True
+    assert result["saved"]["positionKey"] == "other"
+    assert result["saved"]["cached"] is True
+    assert result["noCrossLocation"] is result["disposed"] is None
+    assert result["writes"] == 1
 
 
 if __name__ == "__main__":

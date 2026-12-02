@@ -1,6 +1,6 @@
 @font-face {
   font-family: "Pretendard Offline";
-  src: url("./fonts/PretendardVariable.woff2?release=v27") format("woff2");
+  src: url("./fonts/PretendardVariable.woff2?release=v28") format("woff2");
   font-weight: 45 920;
   font-style: normal;
   font-display: swap;
@@ -453,7 +453,6 @@ svg {
 }
 
 .weather-zone {
-  --weather-footer-row: 2;
   grid-area: weather;
   container-type: inline-size;
   justify-self: end;
@@ -470,9 +469,7 @@ svg {
 
 .weather-main-row {
   display: grid;
-  grid-area: 1 / 1 / var(--weather-footer-row);
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(158px, 0.9fr);
-  grid-template-rows: subgrid;
   align-items: stretch;
   gap: 12px;
   min-inline-size: 0;
@@ -551,6 +548,10 @@ svg {
   color: var(--ink-muted);
   font-weight: 400;
   word-break: keep-all;
+}
+
+#weather-range {
+  min-block-size: 2lh;
 }
 
 .weather-cond {
@@ -667,8 +668,7 @@ svg {
 
 .weather-footer {
   display: grid;
-  grid-area: var(--weather-footer-row) / 1;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) 11rem;
   align-items: center;
   gap: 6px 8px;
   border-block-start: 1px solid var(--card-border);
@@ -720,7 +720,7 @@ svg {
 
 @container (max-width: 570px) {
   .weather-footer { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .weather-footer .air-badge { grid-column: 1 / -1; justify-self: start; }
+  .weather-footer .air-badge { grid-column: 1 / -1; }
   .commute-forecast { grid-template-columns: minmax(0, 1fr) 3.75rem; }
   .commute-forecast h2 { grid-column: 1 / -1; }
   .commute-metric:not(.commute-rain) { justify-content: flex-start; }
@@ -2149,7 +2149,6 @@ html:is([data-theme="babyshark"], [data-theme="tayo"], [data-theme="numberblocks
 }
 
 @media (max-width: 570px) {
-  .weather-zone { --weather-footer-row: 3; }
   .weather-main-row {
     grid-template-columns: minmax(0, 1fr) minmax(136px, 1fr);
   }
@@ -2169,7 +2168,12 @@ html:is([data-theme="babyshark"], [data-theme="tayo"], [data-theme="numberblocks
     gap: 5px;
   }
   .tomorrow-range { gap: 5px; }
-  .weather-current { flex-wrap: wrap; gap: 2px 6px; }
+  .weather-current {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 2px 6px;
+  }
+  .weather-meta { grid-column: 1 / -1; }
   .progress-band { grid-template-columns: minmax(0, 1fr) auto; }
   .countdown-box { min-inline-size: 0; }
   .track-area { grid-column: 1 / -1; grid-row: 2; }

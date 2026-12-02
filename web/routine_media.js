@@ -4,7 +4,7 @@ import {
   clearMediaBySlot, clearMediaByTheme, getImageMimeType, loadMediaPoolByTheme,
   normalizeRelPath, extractDisplayName, parseZipEntries, pickRandomFromPool, putMediaItems,
   MAX_ZIP_ENTRY_BYTES,
-} from "./media_store.js?release=v27";
+} from "./media_store.js?release=v28";
 
 export const ROUTINE_MEDIA_DB_NAME = "family_dashboard_media_v2";
 export const ROUTINE_MEDIA_STORE = "mediaPool";

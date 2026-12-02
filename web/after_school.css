@@ -35,27 +35,3 @@
   overflow: hidden;
   white-space: nowrap;
 }
-
-#after-school-weather {
-  display: grid;
-  grid-area: 1 / 1 / span var(--weather-footer-row);
-  grid-template-rows: subgrid;
-  gap: inherit;
-}
-
-/* Both forecasts size the same rows so changing modes keeps the clock and card steady. */
-[data-routine-id="after_school"] .weather-zone > :is(.weather-main-row, .weather-footer),
-#after-school-weather[hidden] {
-  visibility: hidden;
-}
-
-#after-school-weather .tomorrow-range,
-#after-school-weather [data-forecast-source] {
-  grid-column: 1 / -1;
-}
-
-#after-school-weather [data-forecast-source] {
-  font-size: 12px;
-  color: var(--ink-muted);
-  overflow-wrap: anywhere;
-}

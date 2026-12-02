@@ -1,24 +1,28 @@
-import { DAYCARE_SVG, FIXED_LOCATION, STEP_ILLUSTRATIONS, STEP_META, THEMES } from "./assets.js?release=v27";
-import { createStampAudio } from "./stamp-audio.js?release=v27";
-import { getImageMimeType } from "./media_store.js?release=v27";
-import { getRoutine } from "./routines.js?release=v27";
-import { getRoutineSettings, getRunView, migrateLegacyV1, seoulDateKey, validateStateV2 } from "./routine_state.js?release=v27";
-import { bootstrapDashboard, commitCommand, readState, readMirrorMeta, writeMirrorMeta, restoreInitialState, subscribeToState } from "./routine_store.js?release=v27";
-import { loadRoutineMedia, selectRoutineMedia } from "./routine_media.js?release=v27";
-import { createRoutineSettings } from "./routine_settings.js?release=v27";
-import { createLocalStateSync } from "./local_state_sync.js?release=v27";
-import * as afterSchool from "./after_school_view.js?release=v27";
-import * as routineWeather from "./routine_weather.js?release=v27";
+import { DAYCARE_SVG, FIXED_LOCATION, STEP_ILLUSTRATIONS, STEP_META, THEMES } from "./assets.js?release=v28";
+import { createStampAudio } from "./stamp-audio.js?release=v28";
+import { getImageMimeType } from "./media_store.js?release=v28";
+import { getRoutine } from "./routines.js?release=v28";
+import { getRoutineSettings, getRunView, migrateLegacyV1, seoulDateKey, validateStateV2 } from "./routine_state.js?release=v28";
+import { bootstrapDashboard, commitCommand, readState, readMirrorMeta, writeMirrorMeta, restoreInitialState, subscribeToState } from "./routine_store.js?release=v28";
+import { loadRoutineMedia, selectRoutineMedia } from "./routine_media.js?release=v28";
+import { createRoutineSettings } from "./routine_settings.js?release=v28";
+import { createLocalStateSync } from "./local_state_sync.js?release=v28";
+import * as afterSchool from "./after_school_view.js?release=v28";
+import * as routineWeather from "./routine_weather.js?release=v28";
 
 export const UNDO_HOLD_MS = 1500;
 export const PARENT_HOLD_MS = 3000;
 
 const STAMP_SETTLE_MS = 320;
 const WEATHER_CACHE_KEY = "family_dashboard_weather_cache_v2";
+const AIR_FORECAST_CACHE_KEY = "family_dashboard_air_forecast_v1";
 const SEOUL_WEATHER_DATE = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul", dateStyle: "short" });
-const WEATHER_HOURS = [9, 12, 15, 18];
+const SEOUL_WEATHER_HOUR = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Seoul", hour: "2-digit", hourCycle: "h23" });
+const SEOUL_FETCH_TIME = new Intl.DateTimeFormat("ko-KR", {
+  timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
 const COMMUTE_HOURS = [9, 16];
-const WEATHER_CACHE_MAX_MS = 3 * 60 * 60 * 1000;
+const WEATHER_CACHE_MAX_MS = routineWeather.FORECAST_MAX_AGE_MS;
 const CURRENT_MAX_MS = 60 * 60 * 1000;
 const SEOUL_LONG_DATE = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", year: "numeric",
   month: "long", day: "numeric", weekday: "long" });
@@ -181,23 +185,6 @@ export function computeCountdown(nowDate, prepStartTime, departureTime) {
   };
 }
 
-const WEATHER_CODES = [
-  [[0], "☀️", "맑음"],
-  [[1, 2], "⛅", "구름 조금"],
-  [[3], "☁️", "흐림"],
-  [[45, 48], "🌫️", "안개"],
-  [[51, 53, 55, 56, 57], "🌧️", "이슬비"],
-  [[61, 63, 65, 66, 67], "🌧️", "비"],
-  [[71, 73, 75, 77, 85, 86], "❄️", "눈"],
-  [[80, 81, 82], "🌦️", "소나기"],
-  [[95, 96, 99], "⛈️", "뇌우"],
-];
-
-function weatherCodeToDisplay(code) {
-  const match = WEATHER_CODES.find(([codes]) => codes.includes(code));
-  return match ? { emoji: match[1], text: match[2] } : null;
-}
-
 function timely(timestamp, now, maxAge) {
   return Number.isFinite(timestamp) && timestamp <= now && now - timestamp <= maxAge;
 }
@@ -215,7 +202,7 @@ function datedForecast(daily, date) {
   const code = daily.weather_code?.[index];
   return {
     date,
-    code: weatherCodeToDisplay(code) ? code : null,
+    code: routineWeather.forecastCondition(code) ? code : null,
     min: Number.isFinite(min) && (!Number.isFinite(max) || min <= max) ? min : null,
     max: Number.isFinite(max) && (!Number.isFinite(min) || min <= max) ? max : null,
   };
@@ -238,8 +225,7 @@ function forecastSnapshot(payload, now) {
     date, fetchedAt: now, measuredAt: seoulMeasurementTime(payload.current?.time),
     tempC: payload.current?.temperature_2m, weatherCode: payload.current?.weather_code,
     daily: datedForecast(payload.daily, date),
-    tomorrow: datedForecast(payload.daily, SEOUL_WEATHER_DATE.format(now + 86_400_000)),
-    hourly: WEATHER_HOURS.map(hour => hours?.temperature_2m?.[hourIndex(hour)] ?? null),
+    hourly: routineWeather.TOMORROW_HOURS.map(hour => hours?.temperature_2m?.[hourIndex(hour)] ?? null),
     commute,
   };
 }
@@ -468,11 +454,12 @@ async function initDashboardApp() {
   let mediaKey = "";
   const actionPosters = new Map();
   let pendingRevokeUrls = [];
-  let weatherData = loadCachedWeather();
+  let weatherData = loadCachedWeather(WEATHER_CACHE_KEY);
+  let tomorrowAir = loadCachedWeather(AIR_FORECAST_CACHE_KEY);
   let airData = null;
   let weatherPending;
   let weatherDay;
-  let lastWeatherFresh;
+  let weatherTimeState;
   let editor;
   let mirror;
   let inputEpoch = 0;
@@ -496,6 +483,7 @@ async function initDashboardApp() {
     headerMascot: document.getElementById("header-mascot"),
     datePill: document.getElementById("date-pill"),
     clockFace: document.getElementById("clock-face"),
+    weatherZone: document.querySelector(".weather-zone"),
     airBadge: document.getElementById("air-badge"),
     airGrade: document.getElementById("air-grade"),
     airPM25: document.getElementById("air-pm25"),
@@ -683,12 +671,12 @@ async function initDashboardApp() {
     return isAnimatedImage(url, mimeType) ? null : url;
   }
 
-  function loadCachedWeather() {
+  function loadCachedWeather(key) {
     try {
-      const raw = localStorage.getItem(WEATHER_CACHE_KEY);
+      const raw = localStorage.getItem(key);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed?.locationId === FIXED_LOCATION.id) {
+        if (parsed?.locationId === FIXED_LOCATION.id && (parsed.source === undefined || parsed.source === "Open-Meteo")) {
           return { ...parsed, cached: true };
         }
       }
@@ -696,6 +684,11 @@ async function initDashboardApp() {
       // Ignore cache error
     }
     return null;
+  }
+
+  function saveWeatherCache(key, data) {
+    try { localStorage.setItem(key, JSON.stringify(data)); }
+    catch { /* The live response is still available. */ }
   }
 
   function attachHoldBehavior(button, duration, progress, onComplete) {
@@ -792,17 +785,20 @@ async function initDashboardApp() {
   function renderClockAndCountdown() {
     const now = new Date();
     const seoulDay = SEOUL_WEATHER_DATE.format(now);
-    const fresh = timely(weatherData?.fetchedAt, now.getTime(), WEATHER_CACHE_MAX_MS);
-    if (weatherDay !== seoulDay || fresh !== lastWeatherFresh) {
+    const timeState = [
+      now.getUTCHours(), timely(weatherData?.fetchedAt, now, WEATHER_CACHE_MAX_MS),
+      timely(weatherData?.tomorrowFetchedAt ?? weatherData?.fetchedAt, now, WEATHER_CACHE_MAX_MS),
+      now <= (weatherData?.tomorrowExpiresAt ?? weatherData?.expiresAt ?? Infinity),
+      timely(tomorrowAir?.fetchedAt, now, WEATHER_CACHE_MAX_MS),
+      timely(weatherData?.measuredAt, now, CURRENT_MAX_MS), timely(airData?.measuredAt, now, CURRENT_MAX_MS),
+    ].join();
+    if (weatherDay !== seoulDay || timeState !== weatherTimeState) {
       const changed = weatherDay !== undefined && weatherDay !== seoulDay;
       weatherDay = seoulDay;
-      lastWeatherFresh = fresh;
+      weatherTimeState = timeState;
       renderWeather();
       if (changed) { invalidateInput(); stampAudio.stop(); afterSchool.clearCompletionFeedback(); refreshWeather(); }
     }
-
-    els.datePill.dateTime = seoulDay;
-    els.datePill.textContent = SEOUL_LONG_DATE.format(now);
 
     const h24 = now.getHours();
     const minutes = now.getMinutes();
@@ -825,7 +821,7 @@ async function initDashboardApp() {
     els.tomorrowDate.dateTime = date;
     els.tomorrowDate.textContent = SEOUL_SHORT_DATE.format(instant);
     const available = forecast?.date === date ? forecast : null;
-    const condition = weatherCodeToDisplay(available?.code);
+    const condition = routineWeather.forecastCondition(available?.code);
     const hasRange = [available?.min, available?.max].some(Number.isFinite);
     els.tomorrowIcon.hidden = !condition;
     els.tomorrowIcon.textContent = condition?.emoji ?? "";
@@ -839,43 +835,67 @@ async function initDashboardApp() {
 
   function renderWeather() {
     const now = Date.now();
-    tomorrowController.refresh();
+    const afterSchoolMode = context.routineId === "after_school";
+    const tomorrowReport = tomorrowController.report();
+    const tomorrow = tomorrowReport?.tomorrow;
+    const hour = Number(SEOUL_WEATHER_HOUR.format(now));
     const available = timely(weatherData?.fetchedAt, now, WEATHER_CACHE_MAX_MS) ? weatherData : null;
     const date = SEOUL_WEATHER_DATE.format(now);
     const today = available?.date === date ? available : null;
-    // A cached tomorrow row may still serve today's range after midnight with its actual date.
-    const daily = today?.daily ?? (available?.tomorrow?.date === date ? available.tomorrow : null);
-    const current = timely(today?.measuredAt, now, CURRENT_MAX_MS) &&
+    const displayInstant = afterSchoolMode ? now + 86_400_000 : now;
+    const displayDate = SEOUL_WEATHER_DATE.format(displayInstant);
+    const day = afterSchoolMode ? tomorrow : today;
+    const previousForecast = available?.tomorrow?.date === date &&
+      timely(available.tomorrowFetchedAt ?? available.fetchedAt, now, WEATHER_CACHE_MAX_MS) &&
+      now <= (available.tomorrowExpiresAt ?? available.expiresAt ?? Infinity) ? available.tomorrow : null;
+    const daily = afterSchoolMode ? tomorrow : today?.daily ?? previousForecast;
+    const observed = timely(today?.measuredAt, now, CURRENT_MAX_MS) &&
       SEOUL_WEATHER_DATE.format(today.measuredAt) === date ? today : null;
-    const cond = weatherCodeToDisplay(current?.weatherCode);
-    const measured = timely(airData?.measuredAt, now, CURRENT_MAX_MS) &&
+    const current = afterSchoolMode ? tomorrow?.byHour?.[hour] : observed;
+    const cond = routineWeather.forecastCondition(current?.weatherCode);
+    const observedAir = timely(airData?.measuredAt, now, CURRENT_MAX_MS) &&
       SEOUL_WEATHER_DATE.format(airData.measuredAt) === date ? airData : null;
+    const forecastAir = tomorrowAir?.date === displayDate && timely(tomorrowAir.fetchedAt, now, WEATHER_CACHE_MAX_MS)
+      ? tomorrowAir : null;
+    const measured = afterSchoolMode ? forecastAir?.byHour?.[hour] : observedAir;
     const air = airQualityDisplay(measured?.pm25, measured?.pm10);
 
+    els.datePill.dateTime = displayDate;
+    els.datePill.textContent = SEOUL_LONG_DATE.format(displayInstant);
+    els.weatherZone.setAttribute("aria-label", afterSchoolMode ? "서울 내일 날씨" : "오늘과 내일 날씨");
+    if (afterSchoolMode) {
+      const reportTime = report => report ? `${report.cached ? "저장된 예보 · " : ""}조회 ${SEOUL_FETCH_TIME.format(report.fetchedAt)} KST` : "조회 미확인";
+      const description = `서울 · Open-Meteo · 내일 ${hour}시 예보 (${displayDate}) · 날씨 ${reportTime(tomorrowReport)} · 미세먼지 ${reportTime(forecastAir)} · 등원 09시 · 하원 16시`;
+      els.weatherZone.setAttribute("aria-description", description);
+      els.weatherZone.title = description;
+    } else {
+      els.weatherZone.removeAttribute("aria-description");
+      els.weatherZone.removeAttribute("title");
+    }
     els.airBadge.className = `air-badge ${air.cls}`;
     els.airGrade.textContent = air.cls || !weatherPending ? air.grade : "확인 중";
-    els.airPM25.hidden = !Number.isFinite(measured?.pm25);
+    els.airPM25.hidden = !Number.isFinite(measured?.pm25) || measured.pm25 < 0;
     els.airPM25.textContent = els.airPM25.hidden ? "" : `초미세 ${Math.round(measured.pm25)}`;
 
     els.weatherEmoji.hidden = !cond;
     els.weatherEmoji.textContent = cond?.emoji ?? "";
     els.weatherTemp.hidden = !Number.isFinite(current?.tempC);
     els.weatherTemp.textContent = els.weatherTemp.hidden ? "" : `${Math.round(current.tempC)}°`;
-    els.weatherCond.textContent = cond?.text ?? (weatherPending ? "날씨 확인 중" : "현재 날씨 미확인");
-    els.weatherSource.hidden = !(available?.cached || (!today && daily));
+    els.weatherCond.textContent = cond?.text ?? (weatherPending ? "날씨 확인 중" : afterSchoolMode ? "날씨 미확인" : "현재 날씨 미확인");
+    els.weatherSource.hidden = afterSchoolMode ? !tomorrowReport?.cached : !(available?.cached || (!today && daily));
     const range = [[daily?.min, "최저"], [daily?.max, "최고"]]
       .filter(([value]) => Number.isFinite(value)).map(([value, label]) => `${label} ${Math.round(value)}°`);
     els.weatherRange.hidden = !range.length;
     els.weatherRange.textContent = range.join(" · ");
-    renderTomorrowWeather(available?.tomorrow, now);
+    renderTomorrowWeather(tomorrow, now);
 
     for (const [index, cell] of [...els.hourlyStrip.children].entries()) {
-      const temp = today?.hourly?.[index];
+      const temp = day?.hourly?.[index];
       cell.lastElementChild.textContent = Number.isFinite(temp) ? `${Math.round(temp)}°` : "—";
     }
     const temperature = value => Number.isFinite(value) ? `${Math.round(value)}°C` : "미확인";
     for (const [index, hour] of COMMUTE_HOURS.entries()) {
-      const forecast = today?.commute?.[hour];
+      const forecast = day?.commute?.[hour];
       const card = els.commuteForecasts[index];
       card.feelsLike.textContent = temperature(forecast?.feelsLike);
       card.rain.textContent = Number.isFinite(forecast?.rain) ? `${Math.round(forecast.rain)}%` : "미확인";
@@ -1076,7 +1096,6 @@ async function initDashboardApp() {
     if (metaTheme) metaTheme.content = THEMES[state.theme].themeColor;
     els.cardsGrid.setAttribute("aria-label", routine.label + (context.routineId === "morning" ? " 준비 4단계" : " 정리 4단계"));
     afterSchool.applyRoutineShell({ context, view, themeId: state.theme, announce: true });
-    tomorrowController.setRoutine(context.routineId);
     renderClockAndCountdown();
     renderWeather();
     if (context.routineId === "morning") renderProgress();
@@ -1092,11 +1111,11 @@ async function initDashboardApp() {
     const { lat, lon } = state.location;
     const forecastUrl =
       `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
-      `&current=temperature_2m,weather_code&hourly=temperature_2m,apparent_temperature,precipitation_probability` +
-      `&daily=temperature_2m_max,temperature_2m_min,weather_code&timezone=Asia%2FSeoul&forecast_days=2`;
+      `&current=temperature_2m,weather_code&hourly=temperature_2m,apparent_temperature,precipitation_probability,weather_code` +
+      `&daily=temperature_2m_max,temperature_2m_min,weather_code&temperature_unit=celsius&timezone=Asia%2FSeoul&forecast_days=2`;
     const airUrl =
       `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}` +
-      `&current=pm10,pm2_5&timezone=Asia%2FSeoul`;
+      `&current=pm10,pm2_5&hourly=pm10,pm2_5&timezone=Asia%2FSeoul&forecast_days=2`;
 
     async function readWeather(url) {
       const response = await fetch(url, { signal: AbortSignal.timeout(6000) });
@@ -1105,21 +1124,40 @@ async function initDashboardApp() {
     }
 
     const updateForecast = readWeather(forecastUrl).then(payload => {
-      if (!payload || payload.error || !payload.current && !payload.daily && !payload.hourly) {
+      if (!payload || payload.error || (payload.timezone && payload.timezone !== "Asia/Seoul") ||
+          (payload.utc_offset_seconds !== undefined && payload.utc_offset_seconds !== 32400) ||
+          (!payload.current && !payload.daily && !payload.hourly)) {
         throw new Error("Weather payload missing");
       }
       const fetchedAt = Date.now();
-      if (!tomorrowController.update({ forecast: payload, fetchedAt, target })) return;
+      if (requestDay !== seoulDateKey(new Date(fetchedAt))) { tomorrowController.fail(target); return; }
+      tomorrowController.update({ forecast: payload, fetchedAt, target });
+      const report = tomorrowController.report();
       weatherData = { ...forecastSnapshot(payload, fetchedAt), locationId: FIXED_LOCATION.id,
-        tomorrow: routineWeather.normalizeTomorrowForecast(payload, fetchedAt) };
-      try { localStorage.setItem(WEATHER_CACHE_KEY, JSON.stringify(weatherData)); }
-      catch { /* The live forecast remains usable. */ }
+        tomorrow: report?.tomorrow, tomorrowFetchedAt: report?.fetchedAt, tomorrowExpiresAt: report?.expiresAt };
+      saveWeatherCache(WEATHER_CACHE_KEY, weatherData);
     }).catch(() => { tomorrowController.fail(target); if (weatherData) weatherData.cached = true; });
     const updateAir = readWeather(airUrl).then(payload => {
-      const current = payload?.current;
+      const fetchedAt = Date.now();
+      if (requestDay !== seoulDateKey(new Date(fetchedAt))) return;
+      if (!payload || payload.error || (payload.timezone && payload.timezone !== "Asia/Seoul") ||
+          (payload.utc_offset_seconds !== undefined && payload.utc_offset_seconds !== 32400)) {
+        throw new Error("Air quality payload missing");
+      }
+      const current = payload.current;
       airData = current ? { measuredAt: seoulMeasurementTime(current.time),
         pm10: current.pm10, pm25: current.pm2_5 } : null;
-    }, () => { airData = null; });
+      const forecast = routineWeather.normalizeTomorrowAir(payload, fetchedAt);
+      if (Object.values(forecast.byHour).some(row => Number.isFinite(row?.pm10) || Number.isFinite(row?.pm25))) {
+        tomorrowAir = { ...forecast, source: "Open-Meteo", locationId: FIXED_LOCATION.id, fetchedAt };
+        saveWeatherCache(AIR_FORECAST_CACHE_KEY, tomorrowAir);
+      } else if (tomorrowAir) {
+        tomorrowAir.cached = true;
+      }
+    }).catch(() => {
+      airData = null;
+      if (tomorrowAir) tomorrowAir.cached = true;
+    });
     weatherPending = Promise.allSettled([updateForecast, updateAir]).then(([forecast]) => {
       if (forecast.status === "rejected" && weatherData) weatherData.cached = true;
       weatherPending = null;
@@ -1131,7 +1169,10 @@ async function initDashboardApp() {
   }
 
   const tomorrowController = routineWeather.createRoutineWeatherController({
-    positionKey: FIXED_LOCATION.id, cache: weatherData,
+    positionKey: FIXED_LOCATION.id, cache: weatherData && {
+      ...weatherData, fetchedAt: weatherData.tomorrowFetchedAt ?? weatherData.fetchedAt,
+      expiresAt: weatherData.tomorrowExpiresAt ?? weatherData.expiresAt,
+    },
   });
 
   const mirrorLabels = {

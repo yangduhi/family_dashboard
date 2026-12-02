@@ -12,8 +12,8 @@ from test_after_school_media import routine_page  # noqa: F401 - shared isolated
 
 def setup_editor(page, *, child_mode="morning", day="2026-12-01"):
     page.evaluate("""async ({childMode,day}) => {
-      const state = await import('./routine_state.js?release=v27');
-      const settings = await import('./routine_settings.js?release=v27');
+      const state = await import('./routine_state.js?release=v28');
+      const settings = await import('./routine_settings.js?release=v28');
       window.doc = state.migrateLegacyV1(null,null,null,'2026-12-02');
       window.doc.days[day] ??= state.createDay();
       window.childContext = {routineId:childMode,dateKey:day};
@@ -85,7 +85,7 @@ def test_record_actions_mode_date_skip_reset_undo_and_feedback(routine_page):
     idle(page)
     expect(page.locator('#btn-coat-skip')).to_have_text('겉옷 다시 하기')
     page.evaluate("""async () => {
-      const s=await import('./routine_state.js?release=v27');
+      const s=await import('./routine_state.js?release=v28');
       for (const stepId of ['shoes_away','bag_away','wash_hands']) {
         const r=s.reduceRoutineCommand(doc,{context:childContext,expectedRevision:doc.revision,type:'complete',payload:{stepId}});
         r.document.revision=doc.revision+1; doc=r.document;
@@ -132,8 +132,8 @@ def test_late_fixed_file_captures_original_tab_theme_slot_and_conflict(routine_p
     setup_editor(page)
     page.evaluate("""async () => {
       editor.destroy();
-      const {createRoutineSettings}=await import('./routine_settings.js?release=v27');
-      const {reduceRoutineCommand}=await import('./routine_state.js?release=v27');
+      const {createRoutineSettings}=await import('./routine_settings.js?release=v28');
+      const {reduceRoutineCommand}=await import('./routine_state.js?release=v28');
       window.releaseFile=null;
       window.editor=createRoutineSettings({getDocument:()=>doc,getContext:()=>childContext,
         now:()=>new Date('2026-12-02T01:00:00Z'),
@@ -167,16 +167,16 @@ def test_late_fixed_file_captures_original_tab_theme_slot_and_conflict(routine_p
 
 def test_release_links_and_unique_editor_ids():
     html = (Path(__file__).resolve().parents[1] / 'web/index.html').read_text(encoding='utf-8')
-    assert 'content="v27"' in html
+    assert 'content="v28"' in html
     for link in re.findall(r'(?:src|href)="(\./[^"]+)"', html):
         if link == './manifest.json' or link.startswith('./api/'):
             assert '?' not in link
             continue
-        assert 'release=v27' in link, link
+        assert 'release=v28' in link, link
     ids = re.findall(r'\bid="([^"]+)"', html)
     assert len(ids) == len(set(ids))
-    assert './after_school.css?release=v27' in html
-    assert './routine_settings.css?release=v27' in html
+    assert './after_school.css?release=v28' in html
+    assert './routine_settings.css?release=v28' in html
 
 
 def test_sixteen_fixed_slots_real_upload_clear_and_reduced_preview(routine_page):
@@ -251,8 +251,8 @@ def test_other_tab_revision_is_not_automatically_reapplied(routine_page):
     setup_editor(page)
     page.evaluate("""async () => {
       editor.destroy();
-      const {createRoutineSettings}=await import('./routine_settings.js?release=v27');
-      const {reduceRoutineCommand}=await import('./routine_state.js?release=v27');
+      const {createRoutineSettings}=await import('./routine_settings.js?release=v28');
+      const {reduceRoutineCommand}=await import('./routine_state.js?release=v28');
       let external=true;
       window.editor=createRoutineSettings({getDocument:()=>doc,getContext:()=>childContext,
         now:()=>new Date('2026-12-02T01:00:00Z'),commit:async command=>{

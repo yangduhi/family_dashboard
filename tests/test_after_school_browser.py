@@ -1,12 +1,15 @@
 """Child and parent interaction on the production dashboard with synthetic weather only."""
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import datetime, timezone
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
+import re
 import threading
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from playwright.sync_api import expect, sync_playwright
@@ -14,14 +17,46 @@ from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 AFTER = ["shoes_away", "outerwear_away", "bag_away", "wash_hands"]
-WEATHER = {
-    "timezone": "Asia/Seoul",
-    "current": {"time": "2026-12-04T17:00", "temperature_2m": 5, "weather_code": 0},
-    "daily": {"time": ["2026-12-04", "2026-12-05"], "temperature_2m_min": [1, -2],
-              "temperature_2m_max": [5, 9], "weather_code": [0, 3]},
-    "hourly": {"time": [f"2026-12-{day}T{hour:02d}:00" for day in ("04", "05") for hour in (9, 12, 15, 18)],
-               "temperature_2m": [5, 4, 3, 2, 0, 4, 9, 3]},
-}
+NOW = datetime(2026, 12, 4, 10, 30, tzinfo=timezone.utc)  # D19:30 KST; representative is T19:00.
+WEATHER_KEY = "family_dashboard_weather_cache_v2"
+AIR_KEY = "family_dashboard_air_forecast_v1"
+TTL_MS = 10_800_000
+
+
+def weather_payloads():
+    """D, T and D+2 deliberately differ in every forecast family."""
+    times = [f"2026-12-{day:02d}T{hour:02d}:00" for day in (4, 5, 6) for hour in range(24)]
+    temperatures = [10 + h for h in range(24)] + [2] * 24 + [60 + h for h in range(24)]
+    for hour, value in {0: -3, 9: 0, 12: 4, 15: 9, 18: 3, 19: 7, 20: 8, 23: -1}.items():
+        temperatures[24 + hour] = value
+    feels = [20 + h for h in range(24)] + [1] * 24 + [70 + h for h in range(24)]
+    rain = [10] * 24 + [30] * 24 + [99] * 24
+    feels[24 + 9], feels[24 + 16] = 0, -4
+    rain[24 + 9], rain[24 + 16] = 0, 70
+    weather = {
+        "timezone": "Asia/Seoul",
+        "current_units": {"temperature_2m": "°C"},
+        "current": {"time": "2026-12-04T19:30", "temperature_2m": 5, "weather_code": 0},
+        "daily_units": {"temperature_2m_min": "°C", "temperature_2m_max": "°C", "weather_code": "wmo code"},
+        "daily": {"time": ["2026-12-04", "2026-12-05", "2026-12-06"],
+                  "temperature_2m_min": [1, -2, 60], "temperature_2m_max": [33, 9, 90],
+                  "weather_code": [0, 71, 95]},
+        "hourly_units": {"temperature_2m": "°C", "apparent_temperature": "°C",
+                         "precipitation_probability": "%", "weather_code": "wmo code"},
+        "hourly": {"time": times, "temperature_2m": temperatures, "apparent_temperature": feels,
+                   "precipitation_probability": rain, "weather_code": [0] * 24 + [61] * 24 + [95] * 24},
+    }
+    air = {
+        "timezone": "Asia/Seoul",
+        "current": {"time": "2026-12-04T19:30", "pm10": 12, "pm2_5": 5},
+        "hourly_units": {"pm10": "μg/m³", "pm2_5": "μg/m³"},
+        "hourly": {"time": times, "pm10": [12] * 24 + [90] * 24 + [200] * 24,
+                   "pm2_5": [5] * 24 + [20] * 24 + [100] * 24},
+    }
+    return weather, air
+
+
+WEATHER, AIR = weather_payloads()
 
 
 @pytest.fixture(scope="module")
@@ -64,20 +99,79 @@ def screenshot(page, label):
         page.screenshot(path=str(path / f"{label}.png"), animations="disabled")
 
 
-def open_weather_page(browser_and_url, size):
+def open_weather_page(browser_and_url, size, *, weather=None, air=None, now=NOW, timezone_id="Asia/Seoul"):
     browser, url = browser_and_url
-    context = browser.new_context(viewport={"width": size[0], "height": size[1]}, timezone_id="Asia/Seoul",
+    context = browser.new_context(viewport={"width": size[0], "height": size[1]}, timezone_id=timezone_id,
                                   reduced_motion="reduce", service_workers="block")
     page = context.new_page()
     page.set_default_timeout(5500)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.route("https://**/*", lambda route: route.abort())
-    page.route("https://api.open-meteo.com/**", lambda route: route.fulfill(json=WEATHER))
-    page.route("https://air-quality-api.open-meteo.com/**", lambda route: route.fulfill(json={}))
+    page.route("https://api.open-meteo.com/**", lambda route: route.fulfill(json=WEATHER if weather is None else weather))
+    page.route("https://air-quality-api.open-meteo.com/**", lambda route: route.fulfill(json=AIR if air is None else air))
     page.route("**/api/health", lambda route: route.fulfill(status=404))
-    page.clock.install(time=datetime(2026, 12, 4, 8, 0, tzinfo=timezone.utc))
+    page.clock.install(time=now)
+    page.clock.pause_at(now)
     return context, page, url, errors
+
+
+def switch_routine(page, label, routine_id):
+    open_settings(page)
+    parent = page.locator("#parent-dialog")
+    parent.get_by_role("tab", name=label, exact=True).click()
+    parent.locator("#btn-open-routine").click()
+    expect(parent).to_be_hidden()
+    expect(page.locator("#dashboard-shell")).to_have_attribute("data-routine-id", routine_id)
+
+
+def assert_shared_weather(page):
+    zone = page.locator(".weather-zone")
+    expect(zone).to_have_count(1)
+    expect(page.locator("#after-school-weather, [data-forecast-date], [data-forecast-hour]")).to_have_count(0)
+    for selector in ("#date-pill", "#weather-emoji", "#weather-temp", "#weather-cond", "#weather-range",
+                     "#weather-source", "#hourly-strip", "#tomorrow-icon", "#tomorrow-low", "#tomorrow-high",
+                     "#commute-09", "#commute-16", "#air-badge"):
+        expect(zone.locator(selector)).to_have_count(1)
+    for name in ("시간별 기온", "내일", "등원", "하원"):
+        expect(zone.get_by_role("region", name=name, exact=True)).to_be_visible()
+    expect(zone.locator(".commute-rain svg[aria-label='강수확률']")).to_have_count(2)
+    expect(page.locator("#hourly-strip .hourly-cell > span")).to_have_text(["9시", "12시", "15시", "18시"])
+    return zone
+
+
+def assert_complete_forecast(page, after):
+    zone = assert_shared_weather(page)
+    expect(page.locator("#date-pill")).to_have_attribute("datetime", "2026-12-05" if after else "2026-12-04")
+    expect(page.locator("#date-pill")).to_have_text("2026년 12월 5일 토요일" if after else "2026년 12월 4일 금요일")
+    expect(page.locator("#weather-temp")).to_be_visible()
+    expect(page.locator("#weather-temp")).to_have_text("7°" if after else "5°")
+    expect(page.locator("#weather-emoji")).to_be_visible()
+    expect(page.locator("#weather-emoji")).to_have_text("🌧️" if after else "☀️")
+    expect(page.locator("#weather-cond")).to_have_text("비" if after else "맑음")
+    expect(page.locator("#weather-range")).to_have_text("최저 -2° · 최고 9°" if after else "최저 1° · 최고 33°")
+    expect(page.locator("#hourly-strip strong")).to_have_text(["0°", "4°", "9°", "3°"] if after else ["19°", "22°", "25°", "28°"])
+    expect(page.locator("#tomorrow-title")).to_have_text("내일")
+    expect(page.locator("#tomorrow-date")).to_have_attribute("datetime", "2026-12-05")
+    expect(page.locator("#tomorrow-date")).to_have_text("12. 5. (토)")
+    expect(page.locator("#tomorrow-icon")).to_be_visible()
+    expect(page.locator("#tomorrow-icon")).to_have_text("❄️")
+    expect(page.locator("#tomorrow-condition")).to_have_text("눈")
+    expect(page.locator("#tomorrow-range dt")).to_have_text(["최저", "최고"])
+    expect(page.locator("#tomorrow-range dd")).to_have_text(["-2°", "9°"])
+    expect(page.locator("#commute-09 [data-feels]")).to_have_text("0°C" if after else "29°C")
+    expect(page.locator("#commute-16 [data-feels]")).to_have_text("-4°C" if after else "36°C")
+    expect(page.locator("#commute-09 [data-rain]")).to_have_text("0%" if after else "10%")
+    expect(page.locator("#commute-16 [data-rain]")).to_have_text("70%" if after else "10%")
+    expect(page.locator("#air-grade")).to_have_text("나쁨" if after else "좋음")
+    expect(page.locator("#air-pm25")).to_have_text("초미세 20" if after else "초미세 5")
+    expect(page.locator("#air-badge")).to_have_class("air-badge bad" if after else "air-badge good")
+    expect(zone).to_have_attribute("aria-label", "서울 내일 날씨" if after else "오늘과 내일 날씨")
+    if after:
+        description = zone.get_attribute("aria-description")
+        assert description and "서울" in description and "Open-Meteo" in description and "19시" in description
+        assert "조회" in description and "KST" in description and "09시" in description and "16시" in description
+        expect(zone).to_have_attribute("title", description)
 
 
 @pytest.mark.parametrize("theme", ["babyshark", "pororo", "tayo", "numberblocks"])
@@ -105,9 +199,7 @@ def test_child_parent_design_and_restored_order(browser_and_url, theme, size):
         expect(shell).to_have_attribute("data-routine-id", "after_school")
         expect(page.locator("html")).to_have_attribute("data-theme", theme)
         expect(page.locator(".progress-band")).to_be_hidden()
-        expect(page.locator("#after-school-weather")).to_be_visible()
-        expect(page.locator("[data-forecast-date]")).to_have_attribute("datetime", "2026-12-05")
-        expect(page.locator('[data-forecast-hour="9"]')).to_have_text("0°C")
+        assert_complete_forecast(page, True)
         assert cards.evaluate_all("(items) => items.map(item => item.dataset.stepId)") == AFTER
         boxes = [card.bounding_box() for card in cards.all()]
         assert all(box and box["x"] >= 0 and box["y"] >= 0 and box["x"] + box["width"] <= size[0] + 1
@@ -167,7 +259,7 @@ def test_child_parent_design_and_restored_order(browser_and_url, theme, size):
         parent.locator("#btn-open-routine").click()
         expect(parent).to_be_hidden()
         expect(page.locator(".progress-band")).to_be_visible()
-        expect(page.locator("#after-school-weather")).to_be_hidden()
+        assert_complete_forecast(page, False)
         expect(page.locator('#cards-grid [aria-current="step"]')).to_have_attribute("data-step-id", "step1")
         assert not errors, errors
     finally:
@@ -175,7 +267,7 @@ def test_child_parent_design_and_restored_order(browser_and_url, theme, size):
 
 
 def weather_geometry(page, root):
-    """Measure the visible native layout, including the after-school slot's children."""
+    """Measure the shared, visible native weather structure in either mode."""
     row = root.locator(":scope > .weather-main-row")
     footer = root.locator(":scope > .weather-footer")
     expect(row).to_have_count(1)
@@ -208,14 +300,12 @@ def weather_geometry(page, root):
 def test_production_weather_layout_parity_tomorrow_only_and_restore(browser_and_url, size):
     context, page, url, errors = open_weather_page(browser_and_url, size)
     zone = page.locator(".weather-zone")
-    slot = zone.locator("#after-school-weather")
     native = zone.locator(":scope > .weather-main-row, :scope > .weather-footer")
     try:
         page.goto(url)
         expect(page.locator("#dashboard-shell")).to_have_attribute("data-routine-id", "morning")
-        expect(page.locator("#weather-temp")).to_have_text("5°")
-        expect(page.locator("#weather-temp")).to_be_visible()
-        expect(page.locator("#hourly-strip strong")).to_have_text(["5°", "4°", "3°", "2°"])
+        expect(page.locator("meta[name='family-dashboard-release']")).to_have_attribute("content", "v28")
+        assert_complete_forecast(page, False)
         expect(native).to_have_count(2)
         for element in native.all():
             expect(element).to_be_visible()
@@ -224,14 +314,6 @@ def test_production_weather_layout_parity_tomorrow_only_and_restore(browser_and_
         morning, morning_line = weather_geometry(page, zone)
         original_label = zone.get_attribute("aria-label")
         morning_text = [element.inner_text() for element in native.all()]
-
-        def switch_routine(label, routine_id):
-            open_settings(page)
-            parent = page.locator("#parent-dialog")
-            parent.get_by_role("tab", name=label, exact=True).click()
-            parent.locator("#btn-open-routine").click()
-            expect(parent).to_be_hidden()
-            expect(page.locator("#dashboard-shell")).to_have_attribute("data-routine-id", routine_id)
 
         def assert_geometry(boxes, line):
             assert line == morning_line
@@ -257,59 +339,362 @@ def test_production_weather_layout_parity_tomorrow_only_and_restore(browser_and_
                 assert now["x"] + now["width"] <= hourly["x"] + 1
                 assert hourly["x"] + hourly["width"] <= tomorrow["x"] + 1
 
-        def assert_accessible_mode(after):
-            for name in ("시간별 기온", "내일", "등원", "하원"):
-                expect(zone.get_by_role("region", name=name, exact=True)).to_have_count(0 if after else 1)
-            for name in ("내일 시간별 기온", "하루 기온"):
-                expect(zone.get_by_role("region", name=name, exact=True)).to_have_count(1 if after else 0)
-            expect(page.get_by_role("region", name="서울 내일 날씨", exact=True)).to_have_count(1 if after else 0)
-
         assert_geometry(morning, morning_line)
-        assert_accessible_mode(False)
-        switch_routine("하원", "after_school")
-        expect(zone).to_have_attribute("aria-label", "서울 내일 날씨")
-        expect(slot).to_be_visible()
-        expect(slot.locator("[data-forecast-date]")).to_have_attribute("datetime", "2026-12-05")
-        expect(slot.locator("[data-forecast-date]")).to_have_text("내일 (12월 5일 토요일)")
-        expect(slot.locator(".weather-now [data-forecast-condition]")).to_have_text("흐림")
-        expect(slot.locator(".weather-hourly [data-forecast-hour]")).to_have_text(["0°C", "4°C", "9°C", "3°C"])
-        assert slot.locator("[data-forecast-hour]").evaluate_all("items => items.map(el => el.dataset.forecastHour)") == ["9", "12", "15", "18"]
-        forecast_range = slot.locator(".weather-tomorrow dl[data-forecast-range]")
-        expect(forecast_range).to_be_visible()
-        expect(forecast_range.locator("dt")).to_have_text(["최저", "최고"])
-        expect(forecast_range.locator("dd[data-forecast-low]")).to_have_text("-2°C")
-        expect(forecast_range.locator("dd[data-forecast-high]")).to_have_text("9°C")
-        source = slot.locator("[data-forecast-source]")
-        expect(source).to_be_visible()
-        assert source.evaluate("el => Boolean(el.closest('.weather-footer'))")
-        expect(source).to_contain_text("서울 · Open-Meteo")
-        expect(source).to_contain_text("KST")
-        for element in native.all():
-            expect(element).to_be_hidden()
-        for selector in ("#weather-temp", "#weather-cond", "#weather-range", "#date-pill",
-                         "#hourly-strip", "#commute-09", "#commute-16", ".air-badge"):
-            expect(zone.locator(selector)).to_have_count(1)
-            expect(zone.locator(selector)).to_be_hidden()
-        after, after_line = weather_geometry(page, slot)
+        # Record node identity and semantic structure, not only matching text/geometry.
+        schema = page.evaluate("""() => {
+          const zone=document.querySelector('.weather-zone');
+          window.weatherNodes=[zone,...zone.querySelectorAll('*')];
+          return weatherNodes.map(e=>[e.tagName,e.id,e.getAttribute('aria-labelledby')]);
+        }""")
+        switch_routine(page, "하원", "after_school")
+        assert_complete_forecast(page, True)
+        assert page.evaluate("""() => {
+          const nodes=[document.querySelector('.weather-zone'),...document.querySelectorAll('.weather-zone *')];
+          return nodes.every((e,i)=>e===weatherNodes[i]) && nodes.length===weatherNodes.length;
+        }""")
+        assert page.evaluate("() => weatherNodes.map(e=>[e.tagName,e.id,e.getAttribute('aria-labelledby')])") == schema
+        after, after_line = weather_geometry(page, zone)
         assert_geometry(after, after_line)
-        assert_accessible_mode(True)
 
         page.reload()
         expect(page.locator("#dashboard-shell")).to_have_attribute("data-routine-id", "after_school")
-        expect(slot.locator("[data-forecast-hour='9']")).to_have_text("0°C")
+        assert_complete_forecast(page, True)
         page.evaluate(await_fonts)
-        restored_after, restored_line = weather_geometry(page, slot)
+        restored_after, restored_line = weather_geometry(page, zone)
         assert_geometry(restored_after, restored_line)
-        assert_accessible_mode(True)
-        switch_routine("등원", "morning")
-        expect(slot).to_be_hidden()
+        switch_routine(page, "등원", "morning")
+        assert_complete_forecast(page, False)
         expect(zone).to_have_attribute("aria-label", original_label)
         for element in native.all():
             expect(element).to_be_visible()
         assert [element.inner_text() for element in native.all()] == morning_text
         restored, restored_line = weather_geometry(page, zone)
         assert_geometry(restored, restored_line)
-        assert_accessible_mode(False)
+        for _ in range(2):
+            switch_routine(page, "하원", "after_school")
+            assert_complete_forecast(page, True)
+            switch_routine(page, "등원", "morning")
+            assert_complete_forecast(page, False)
+        assert not errors, errors
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("timezone_id", ["Asia/Seoul", "America/Los_Angeles"])
+def test_representative_uses_seoul_floor_hour_and_hour_change(browser_and_url, timezone_id):
+    context, page, url, errors = open_weather_page(browser_and_url, (1280, 800), timezone_id=timezone_id)
+    requests = []
+    page.on("request", lambda request: requests.append(request.url))
+    try:
+        page.goto(url)
+        switch_routine(page, "하원", "after_school")
+        assert_complete_forecast(page, True)
+        page.clock.set_fixed_time(datetime(2026, 12, 4, 11, 0, tzinfo=timezone.utc))
+        page.clock.run_for(1001)
+        expect(page.locator("#weather-temp")).to_have_text("8°")
+        expect(page.locator(".weather-zone")).to_have_attribute("aria-description", re.compile("20시"))
+        expect(page.locator("#tomorrow-date")).to_have_attribute("datetime", "2026-12-05")
+        forecast = next(parse_qs(urlparse(url).query) for url in requests if "api.open-meteo.com/" in url)
+        air = next(parse_qs(urlparse(url).query) for url in requests if "air-quality-api.open-meteo.com/" in url)
+        assert set(forecast["hourly"][0].split(",")) >= {"temperature_2m", "weather_code", "apparent_temperature", "precipitation_probability"}
+        assert set(air["hourly"][0].split(",")) >= {"pm10", "pm2_5"}
+        assert forecast["timezone"] == air["timezone"] == ["Asia/Seoul"]
+        assert not errors, errors
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("pm25,pm10,grade,cls", [
+    (0, 0, "좋음", "good"), (15, 30, "좋음", "good"),
+    (16, 30, "보통", "moderate"), (15, 31, "보통", "moderate"), (35, 80, "보통", "moderate"),
+    (36, 80, "나쁨", "bad"), (35, 81, "나쁨", "bad"), (75, 150, "나쁨", "bad"),
+    (76, 150, "매우나쁨", "very-bad"), (75, 151, "매우나쁨", "very-bad"),
+    (None, 20, "확인 불가", ""), (20, None, "확인 불가", ""), (-1, 20, "확인 불가", ""),
+])
+def test_tomorrow_air_grade_checks_both_particle_sizes(browser_and_url, pm25, pm10, grade, cls):
+    air = deepcopy(AIR)
+    index = air["hourly"]["time"].index("2026-12-05T19:00")
+    air["hourly"]["pm2_5"][index], air["hourly"]["pm10"][index] = pm25, pm10
+    context, page, url, errors = open_weather_page(browser_and_url, (800, 1280), air=air)
+    try:
+        page.goto(url)
+        switch_routine(page, "하원", "after_school")
+        expect(page.locator("#air-grade")).to_have_text(grade)
+        assert page.locator("#air-badge").evaluate("el => [...el.classList]") == ["air-badge"] + ([cls] if cls else [])
+        if pm25 is not None and pm25 >= 0:
+            expect(page.locator("#air-pm25")).to_have_text(f"초미세 {pm25}")
+        else:
+            expect(page.locator("#air-pm25")).to_be_hidden()
+        expect(page.locator("#weather-temp")).to_have_text("7°")
+        assert not errors, errors
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("missing_day", [False, True], ids=["partial-zero-invalid", "no-tomorrow-no-substitute"])
+def test_partial_and_missing_tomorrow_never_borrow_today_or_day_after(browser_and_url, missing_day):
+    weather, air = deepcopy(WEATHER), deepcopy(AIR)
+    if missing_day:
+        for payload, group in ((weather, "daily"), (weather, "hourly"), (air, "hourly")):
+            rows = payload[group]
+            keep = [i for i, time in enumerate(rows["time"]) if not time.startswith("2026-12-05")]
+            payload[group] = {key: [values[i] for i in keep] for key, values in rows.items()}
+    else:
+        rows = weather["hourly"]
+        for field in ("temperature_2m", "weather_code"):
+            rows[field][rows["time"].index("2026-12-05T19:00")] = None
+        # A nearby half-hour is deliberately not an exact 12:00 forecast.
+        rows["time"][rows["time"].index("2026-12-05T12:00")] = "2026-12-05T12:30"
+        rows["precipitation_probability"][rows["time"].index("2026-12-05T09:00")] = 101
+        rows["apparent_temperature"][rows["time"].index("2026-12-05T16:00")] = "12"
+        rows["precipitation_probability"][rows["time"].index("2026-12-05T16:00")] = None
+        weather["daily"]["weather_code"][1] = 999
+        weather["daily"]["temperature_2m_min"][1], weather["daily"]["temperature_2m_max"][1] = 12, 4
+        air["hourly"]["pm2_5"][air["hourly"]["time"].index("2026-12-05T19:00")] = None
+    context, page, url, errors = open_weather_page(browser_and_url, (800, 1280), weather=weather, air=air)
+    try:
+        page.goto(url)
+        expect(page.locator("#weather-temp")).to_have_text("5°")
+        switch_routine(page, "하원", "after_school")
+        assert_shared_weather(page)
+        expect(page.locator("#date-pill")).to_have_attribute("datetime", "2026-12-05")
+        expect(page.locator("#weather-cond")).to_have_text("날씨 미확인")
+        for selector in ("#weather-temp", "#weather-emoji", "#weather-range", "#tomorrow-icon", "#tomorrow-range", "#air-pm25"):
+            expect(page.locator(selector)).to_be_hidden()
+        expect(page.locator("#hourly-strip strong")).to_have_text(["—"] * 4 if missing_day else ["0°", "—", "9°", "3°"])
+        expect(page.locator("#commute-09 [data-feels]")).to_have_text("미확인" if missing_day else "0°C")
+        expect(page.locator("#commute-16 [data-feels]")).to_have_text("미확인")
+        expect(page.locator(".commute-forecast [data-rain]")).to_have_text(["미확인", "미확인"])
+        expect(page.locator("#air-grade")).to_have_text("확인 불가")
+        expect(page.locator("#tomorrow-date")).to_have_attribute("datetime", "2026-12-05")
+        switch_routine(page, "등원", "morning")
+        expect(page.locator("#weather-temp")).to_have_text("5°")
+        expect(page.locator("#weather-cond")).to_have_text("맑음")
+        assert not errors, errors
+    finally:
+        context.close()
+
+
+def block_weather(page):
+    page.route("https://api.open-meteo.com/**", lambda route: route.abort())
+    page.route("https://air-quality-api.open-meteo.com/**", lambda route: route.abort())
+
+
+def test_offline_saved_forecast_and_three_hour_expiry(browser_and_url):
+    context, page, url, errors = open_weather_page(browser_and_url, (1280, 800))
+    try:
+        page.goto(url)
+        assert_complete_forecast(page, False)
+        switch_routine(page, "하원", "after_school")
+        assert_complete_forecast(page, True)
+        block_weather(page)
+        page.reload()
+        assert_complete_forecast(page, True)
+        expect(page.locator("#weather-source")).to_be_visible()
+        expect(page.locator("#weather-source")).to_have_text("저장된 예보")
+        description = page.locator(".weather-zone").get_attribute("aria-description")
+        assert description.count("저장된 예보") == 2
+        assert "날씨" in description and "미세먼지" in description
+        page.clock.set_fixed_time(datetime(2026, 12, 4, 13, 31, tzinfo=timezone.utc))
+        page.clock.run_for(1001)
+        expect(page.locator("#weather-temp")).to_be_hidden()
+        expect(page.locator("#weather-cond")).to_have_text("날씨 미확인")
+        expect(page.locator("#hourly-strip strong")).to_have_text(["—"] * 4)
+        expect(page.locator(".commute-forecast [data-feels], .commute-forecast [data-rain]")).to_have_text(["미확인"] * 4)
+        expect(page.locator("#air-grade")).to_have_text("확인 불가")
+        expect(page.locator("#tomorrow-icon")).to_be_hidden()
+        expect(page.locator("#tomorrow-range")).to_be_hidden()
+        switch_routine(page, "등원", "morning")
+        expect(page.locator("#weather-cond")).to_have_text("현재 날씨 미확인")
+        assert not errors, errors
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("key", [WEATHER_KEY, AIR_KEY], ids=["forecast", "air"])
+@pytest.mark.parametrize("invalid", ["expired", "wrong-location", "wrong-date", "future"])
+def test_saved_forecast_and_air_validate_date_location_and_ttl_independently(browser_and_url, key, invalid):
+    context, page, url, errors = open_weather_page(browser_and_url, (1280, 800))
+    try:
+        page.goto(url)
+        switch_routine(page, "하원", "after_school")
+        assert_complete_forecast(page, True)
+        page.evaluate("""({key,invalid,ttl}) => {
+          const row=JSON.parse(localStorage.getItem(key));
+          const timestamp=row.tomorrow ? 'tomorrowFetchedAt' : 'fetchedAt';
+          if(invalid==='expired') row[timestamp]=Date.now()-ttl-1;
+          if(invalid==='future') row[timestamp]=Date.now()+60000;
+          if(invalid==='wrong-location') row.locationId='elsewhere';
+          if(invalid==='wrong-date') {
+            if(row.tomorrow) row.tomorrow.date='2026-12-06';else row.date='2026-12-06';
+          }
+          localStorage.setItem(key,JSON.stringify(row));
+        }""", {"key": key, "invalid": invalid, "ttl": TTL_MS})
+        block_weather(page)
+        page.reload()
+        assert_shared_weather(page)
+        if key == WEATHER_KEY:
+            expect(page.locator("#weather-cond")).to_have_text("날씨 미확인")
+            expect(page.locator("#weather-temp")).to_be_hidden()
+            expect(page.locator("#hourly-strip strong")).to_have_text(["—"] * 4)
+            expect(page.locator("#air-grade")).to_have_text("나쁨")
+            expect(page.locator("#air-pm25")).to_have_text("초미세 20")
+        else:
+            expect(page.locator("#weather-temp")).to_have_text("7°")
+            expect(page.locator("#weather-cond")).to_have_text("비")
+            expect(page.locator("#air-grade")).to_have_text("확인 불가")
+            expect(page.locator("#air-pm25")).to_be_hidden()
+        assert not errors, errors
+    finally:
+        context.close()
+
+
+def test_legacy_daily_cache_does_not_invent_hourly_commute_or_air(browser_and_url):
+    context, page, url, errors = open_weather_page(browser_and_url, (1280, 800))
+    try:
+        page.goto(url)
+        switch_routine(page, "하원", "after_school")
+        assert_complete_forecast(page, True)
+        page.evaluate("""({weather,air}) => {
+          const row=JSON.parse(localStorage.getItem(weather));
+          row.tomorrow={date:'2026-12-05',min:0,max:9,code:71};
+          localStorage.setItem(weather,JSON.stringify(row));localStorage.removeItem(air);
+        }""", {"weather": WEATHER_KEY, "air": AIR_KEY})
+        block_weather(page)
+        page.reload()
+        expect(page.locator("#weather-temp")).to_be_hidden()
+        expect(page.locator("#weather-cond")).to_have_text("날씨 미확인")
+        expect(page.locator("#weather-range")).to_have_text("최저 0° · 최고 9°")
+        expect(page.locator("#tomorrow-icon")).to_have_text("❄️")
+        expect(page.locator("#tomorrow-range dd")).to_have_text(["0°", "9°"])
+        expect(page.locator("#hourly-strip strong")).to_have_text(["—"] * 4)
+        expect(page.locator(".commute-forecast [data-feels], .commute-forecast [data-rain]")).to_have_text(["미확인"] * 4)
+        expect(page.locator("#air-grade")).to_have_text("확인 불가")
+        expect(page.locator("#weather-source")).to_be_visible()
+        assert not errors, errors
+    finally:
+        context.close()
+
+
+def test_fresh_today_response_cannot_extend_saved_tomorrow_lifetime(browser_and_url):
+    context, page, url, errors = open_weather_page(browser_and_url, (1280, 800))
+    try:
+        page.goto(url)
+        switch_routine(page, "하원", "after_school")
+        assert_complete_forecast(page, True)
+        saved_at = page.evaluate("""({key,ttl}) => {
+          const row=JSON.parse(localStorage.getItem(key));
+          row.tomorrowFetchedAt=Date.now()-ttl+30000;
+          row.tomorrowExpiresAt=row.tomorrowFetchedAt+ttl;
+          localStorage.setItem(key,JSON.stringify(row));return row.tomorrowFetchedAt;
+        }""", {"key": WEATHER_KEY, "ttl": TTL_MS})
+        # This successful feed contains current D values but no valid T values.
+        page.route("https://api.open-meteo.com/**", lambda route: route.fulfill(json={
+            "timezone": "Asia/Seoul", "current": WEATHER["current"], "current_units": WEATHER["current_units"]}))
+        page.reload()
+        expect(page.locator("#weather-temp")).to_have_text("7°")
+        expect(page.locator("#weather-source")).to_be_visible()
+        assert page.evaluate("key => JSON.parse(localStorage.getItem(key)).tomorrowFetchedAt", WEATHER_KEY) == saved_at
+        page.clock.fast_forward(31000)
+        expect(page.locator("#weather-cond")).to_have_text("날씨 미확인")
+        expect(page.locator("#weather-temp")).to_be_hidden()
+        expect(page.locator("#hourly-strip strong")).to_have_text(["—"] * 4)
+        # The independent air forecast is still within its own three-hour lifetime.
+        expect(page.locator("#air-grade")).to_have_text("나쁨")
+        switch_routine(page, "등원", "morning")
+        expect(page.locator("#weather-temp")).to_have_text("5°")
+        expect(page.locator("#weather-cond")).to_have_text("맑음")
+        assert not errors, errors
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("zero", [True, False], ids=["all-zero-is-valid", "offline-no-cache"])
+def test_zero_values_and_unavailable_weather_use_shared_structure(browser_and_url, zero):
+    weather, air = deepcopy(WEATHER), deepcopy(AIR)
+    if zero:
+        for key, values in weather["hourly"].items():
+            if key != "time":
+                weather["hourly"][key] = [0 if time.startswith("2026-12-05") else value
+                                           for time, value in zip(weather["hourly"]["time"], values)]
+        for key in ("temperature_2m_min", "temperature_2m_max", "weather_code"):
+            weather["daily"][key][1] = 0
+        for key in ("pm10", "pm2_5"):
+            air["hourly"][key] = [0] * len(air["hourly"]["time"])
+    context, page, url, errors = open_weather_page(browser_and_url, (800, 1280), weather=weather, air=air)
+    try:
+        if not zero:
+            block_weather(page)
+        page.goto(url)
+        if not zero:
+            expect(page.locator("#weather-cond")).to_have_text("현재 날씨 미확인")
+        switch_routine(page, "하원", "after_school")
+        assert_shared_weather(page)
+        expect(page.locator("#date-pill")).to_have_text("2026년 12월 5일 토요일")
+        if zero:
+            expect(page.locator("#weather-temp")).to_be_visible()
+            expect(page.locator("#weather-temp")).to_have_text("0°")
+            expect(page.locator("#weather-emoji")).to_have_text("☀️")
+            expect(page.locator("#weather-cond")).to_have_text("맑음")
+            expect(page.locator("#weather-range")).to_have_text("최저 0° · 최고 0°")
+            expect(page.locator("#tomorrow-icon")).to_have_text("☀️")
+            expect(page.locator("#tomorrow-range dd")).to_have_text(["0°", "0°"])
+            expect(page.locator("#hourly-strip strong")).to_have_text(["0°"] * 4)
+            expect(page.locator(".commute-forecast [data-feels]")).to_have_text(["0°C"] * 2)
+            expect(page.locator(".commute-forecast [data-rain]")).to_have_text(["0%"] * 2)
+            expect(page.locator("#air-grade")).to_have_text("좋음")
+            expect(page.locator("#air-pm25")).to_have_text("초미세 0")
+        else:
+            expect(page.locator("#weather-cond")).to_have_text("날씨 미확인")
+            expect(page.locator("#weather-temp")).to_be_hidden()
+            expect(page.locator("#weather-emoji")).to_be_hidden()
+            expect(page.locator("#hourly-strip strong")).to_have_text(["—"] * 4)
+            expect(page.locator("#air-grade")).to_have_text("확인 불가")
+            expect(page.locator(".weather-zone")).to_have_attribute("title", re.compile("조회 미확인"))
+        assert not errors, errors
+    finally:
+        context.close()
+
+
+def test_midnight_rejects_inflight_previous_day_before_fresh_target(browser_and_url):
+    now = datetime(2026, 12, 4, 14, 59, 56, tzinfo=timezone.utc)
+    context, page, url, errors = open_weather_page(browser_and_url, (1280, 800), now=now)
+    pending_forecasts, pending_air = [], []
+    page.route("https://api.open-meteo.com/**", lambda route: pending_forecasts.append(route))
+    page.route("https://air-quality-api.open-meteo.com/**", lambda route: pending_air.append(route))
+    try:
+        page.goto(url)
+        expect(page.locator("#dashboard-shell")).to_have_attribute("data-routine-id", "morning")
+        # Enter the routine before midnight; a midnight boundary intentionally cancels active gestures.
+        switch_routine(page, "하원", "after_school")
+        expect(page.locator("#date-pill")).to_have_attribute("datetime", "2026-12-05")
+        page.clock.run_for(1200)
+        expect(page.locator("#date-pill")).to_have_attribute("datetime", "2026-12-06")
+        assert len(pending_forecasts) == len(pending_air) == 1
+        with page.expect_request("https://api.open-meteo.com/**"), page.expect_request("https://air-quality-api.open-meteo.com/**"):
+            pending_forecasts[0].fulfill(json=WEATHER)
+            pending_air[0].fulfill(json=AIR)
+        expect(page.locator("#weather-temp")).to_be_hidden()
+        expect(page.locator("#air-pm25")).to_be_hidden()
+        assert page.evaluate("key => localStorage.getItem(key)", WEATHER_KEY) is None
+        assert page.evaluate("key => localStorage.getItem(key)", AIR_KEY) is None
+        assert len(pending_forecasts) == len(pending_air) == 2
+        fresh_weather, fresh_air = deepcopy(WEATHER), deepcopy(AIR)
+        fresh_weather["current"]["time"] = fresh_air["current"]["time"] = "2026-12-05T00:00"
+        pending_forecasts[1].fulfill(json=fresh_weather)
+        pending_air[1].fulfill(json=fresh_air)
+        expect(page.locator("#weather-temp")).to_have_text("60°")
+        expect(page.locator("#weather-cond")).to_have_text("뇌우")
+        expect(page.locator("#weather-emoji")).to_have_text("⛈️")
+        expect(page.locator("#tomorrow-date")).to_have_attribute("datetime", "2026-12-06")
+        expect(page.locator("#tomorrow-range dd")).to_have_text(["60°", "90°"])
+        expect(page.locator("#hourly-strip strong")).to_have_text(["69°", "72°", "75°", "78°"])
+        expect(page.locator("#commute-09 [data-feels]")).to_have_text("79°C")
+        expect(page.locator("#commute-16 [data-feels]")).to_have_text("86°C")
+        expect(page.locator(".commute-forecast [data-rain]")).to_have_text(["99%"] * 2)
+        expect(page.locator("#air-grade")).to_have_text("매우나쁨")
+        expect(page.locator("#air-pm25")).to_have_text("초미세 100")
+        assert_shared_weather(page)
         assert not errors, errors
     finally:
         context.close()
