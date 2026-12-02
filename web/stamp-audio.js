@@ -2,7 +2,10 @@ const CLIPS = {
   stamp: "./audio/stamp.wav",
   undo: "./audio/paper.wav",
   jingle: "./audio/ready.wav",
+  jingle3: "./audio/ready-3.wav",
 };
+// The fourth chime ends before the finale chord on the shared motion timeline.
+const SEQUENCE_END_SECONDS = 1.67;
 
 export function createStampAudio() {
   const AudioContext = window.AudioContext || window.webkitAudioContext;
@@ -28,8 +31,18 @@ export function createStampAudio() {
 
   function stop() {
     playback += 1;
-    for (const source of sources) source.stop();
+    for (const source of sources) {
+      try { source.stop(); } catch { /* The node may have ended while the device suspended. */ }
+    }
     sources.clear();
+  }
+
+  async function unlock() {
+    if (!AudioContext || document.hidden) return;
+    try {
+      context ||= new AudioContext();
+      if (context.state !== "running") await context.resume();
+    } catch { /* Unavailable audio never blocks a state commit. */ }
   }
 
   async function play(cues) {
@@ -45,9 +58,9 @@ export function createStampAudio() {
       const elapsed = (performance.now() - pressedAt) / 1000;
       if (token !== playback || document.hidden || elapsed > 0.22) return;
       const now = context.currentTime;
-      for (const [name, delay] of cues) {
+      for (const [name, end] of cues) {
         const buffer = clips[name];
-        if (!buffer) continue;
+        if (!buffer || elapsed >= Math.min(end ?? buffer.duration, buffer.duration)) continue;
         const source = context.createBufferSource();
         source.buffer = buffer;
         source.connect(context.destination);
@@ -55,7 +68,8 @@ export function createStampAudio() {
           sources.delete(source);
           source.disconnect();
         };
-        source.start(now + Math.max(0, delay - elapsed));
+        if (end === undefined) source.start(now, elapsed);
+        else source.start(now, elapsed, end - elapsed);
         sources.add(source);
       }
     } catch {
@@ -65,8 +79,18 @@ export function createStampAudio() {
   }
 
   return {
-    stamp: (jingle = false) => play(jingle ? [["stamp", 0.12], ["jingle", 0.25]] : [["stamp", 0.12]]),
-    undo: () => play([["undo", 0]]),
+    unlock,
+    stamp: (options) => {
+      // Keep the existing morning/preview call sites compatible during integration.
+      const legacy = options === "sequence" || options === "finale" || options === true;
+      const completionCount = legacy ? 4 : options?.completionCount;
+      const finale = legacy ? options !== "sequence" : options?.finale === true;
+      const jingle = completionCount === 3 ? "jingle3" : completionCount === 4 ? "jingle" : null;
+      return play(jingle
+        ? [["stamp"], [jingle, finale ? undefined : SEQUENCE_END_SECONDS]]
+        : [["stamp"]]);
+    },
+    undo: () => play([["undo"]]),
     stop,
   };
 }

@@ -109,10 +109,15 @@ def test_public_pages_shell_never_exposes_private_controls_or_requests(tmp_path)
                 page.locator('[data-theme-choice="pororo"]').click()
                 page.locator("#input-child-name").fill("사용자 호칭")
                 page.locator("#btn-save-close").click()
+                expect(page.locator("#parent-dialog")).to_be_hidden()
                 page.reload()
                 expect(page.locator("html")).to_have_attribute("data-theme", "pororo")
                 assert_clock_numeral_positions(page.locator("#clock-face"))
-                assert page.evaluate("JSON.parse(localStorage.getItem('family_dashboard_state_v1')).childName") == "사용자 호칭"
+                assert page.evaluate("""async () => {
+                  const release = document.querySelector('meta[name="family-dashboard-release"]').content;
+                  const { readState } = await import('./routine_store.js?release=' + release);
+                  return (await readState()).preferences.childName;
+                }""") == "사용자 호칭"
                 assert private_requests == []
                 ctx.close()
             browser.close()

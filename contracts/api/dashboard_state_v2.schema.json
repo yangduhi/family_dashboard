@@ -1,0 +1,1013 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FamilyDashboardStateV2",
+  "description": "R5 기준의 완전한 v2 상태 설계 계약이다. afterSchoolSettings는 선택 필드이며 기존 v2 문서도 허용한다. API 구현이나 v1 전환을 의미하지 않는다. 실제 달력 날짜 검증에는 format 검사를 활성화한다. v1 설정의 값 제한은 작성 시점 v1 계약과 동일하다.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "revision",
+    "legacyV1Imported",
+    "preferences",
+    "feedback",
+    "afterSchoolImages",
+    "days"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 2
+    },
+    "revision": {
+      "$ref": "#/$defs/revision"
+    },
+    "legacyV1Imported": {
+      "type": "boolean",
+      "description": "v1 상태를 v2로 가져왔는지 나타낸다. 이력에 따른 전환과 재가져오기 방지는 소비자가 보장한다."
+    },
+    "preferences": {
+      "type": "object",
+      "description": "R5: 등원 설정. v1 설정 필드 9개의 이름과 값 제한을 유지한다. 구문서의 기존 공통값을 보존하며 하원 설정은 afterSchoolSettings로 한 번 분리한다. 일일 진행은 days에 둔다.",
+      "required": [
+        "theme",
+        "childName",
+        "schoolLabel",
+        "departureTime",
+        "prepStartTime",
+        "location",
+        "soundEnabled",
+        "ttsEnabled",
+        "customImages"
+      ],
+      "properties": {
+        "theme": {
+          "type": "string",
+          "enum": [
+            "babyshark",
+            "pororo",
+            "tayo",
+            "numberblocks"
+          ],
+          "description": "부모 설정 창에서만 전환 가능한 대시보드 테마"
+        },
+        "childName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "schoolLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "departureTime": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "prepStartTime": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "location": {
+          "type": "object",
+          "required": [
+            "id",
+            "name",
+            "lat",
+            "lon"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            },
+            "lat": {
+              "type": "number",
+              "minimum": -90,
+              "maximum": 90
+            },
+            "lon": {
+              "type": "number",
+              "minimum": -180,
+              "maximum": 180
+            }
+          },
+          "additionalProperties": false
+        },
+        "soundEnabled": {
+          "type": "boolean"
+        },
+        "ttsEnabled": {
+          "type": "boolean"
+        },
+        "customImages": {
+          "type": "object",
+          "properties": {
+            "mascot": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 2000000
+            },
+            "mascot_babyshark": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 2000000
+            },
+            "mascot_pororo": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 2000000
+            },
+            "mascot_tayo": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 2000000
+            },
+            "mascot_numberblocks": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 2000000
+            },
+            "stamp": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 2000000
+            },
+            "stamp_babyshark": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 2000000
+            },
+            "stamp_pororo": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 2000000
+            },
+            "stamp_tayo": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 2000000
+            },
+            "stamp_numberblocks": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 2000000
+            },
+            "step1": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 2000000
+            },
+            "step2": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 2000000
+            },
+            "step3": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 2000000
+            },
+            "step4": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 2000000
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "feedback": {
+      "type": "object",
+      "description": "R5: 등원 효과 설정. 구문서에서는 하원 최초 분리의 원본이기도 하다. 분리 후 하원은 afterSchoolSettings.feedback만 사용한다.",
+      "required": [
+        "finalJingle",
+        "reduceMotion"
+      ],
+      "properties": {
+        "finalJingle": {
+          "type": "boolean"
+        },
+        "reduceMotion": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "afterSchoolSettings": {
+      "type": "object",
+      "description": "R5 H17/A31: 선택 필드. 있으면 여섯 필드를 모두 갖춘 독립 하원 설정이다. 최초 모드 설정 쓰기(등원 포함)에서 변경 전 기존 v2 원문을 documents의 별도 로컬 키 pre-r5-state-backup에 보존하고, 기존 preferences의 해당 값·허용 그림과 feedback의 최초 복제 및 요청 변경을 한 트랜잭션으로 처리한다. legacy-v1-backup과 분리한다. 이후 등원 변경을 따라가거나 등원 그림으로 폴백하지 않는다.",
+      "$comment": "pre-r5-state-backup은 documents의 로컬 키이며 API 상태 필드가 아니다. 원문 보존·최초 분리·요청 변경의 단일 트랜잭션, 1회 복제, 모드별 명령 대상, 실패 원자성과 마스코트·도장의 전용 구성 내 폴백은 소비자 의무다. JSON Schema는 이 실행 이력을 검증하거나 기본값을 생성하지 않는다.",
+      "required": [
+        "theme",
+        "childName",
+        "soundEnabled",
+        "ttsEnabled",
+        "feedback",
+        "customImages"
+      ],
+      "properties": {
+        "theme": {
+          "$ref": "#/properties/preferences/properties/theme"
+        },
+        "childName": {
+          "$ref": "#/properties/preferences/properties/childName"
+        },
+        "soundEnabled": {
+          "$ref": "#/properties/preferences/properties/soundEnabled"
+        },
+        "ttsEnabled": {
+          "$ref": "#/properties/preferences/properties/ttsEnabled",
+          "description": "기존 호환 필드를 하원 전용 값으로 분리 보존한다. 새 음성 읽기 기능이나 UI를 추가하지 않는다."
+        },
+        "feedback": {
+          "$ref": "#/properties/feedback",
+          "description": "하원 전용 효과 값. 참조는 기존 선언 타입을 재사용하며 등원 값과의 동기화를 뜻하지 않는다."
+        },
+        "customImages": {
+          "type": "object",
+          "description": "하원 전용 마스코트·도장 구성. 공통 mascot/stamp와 네 테마별 키만 허용한다. 생략·null의 폴백은 이 전용 구성 안에서만 수행하고 등원 customImages는 조회하지 않는다.",
+          "properties": {
+            "mascot": {
+              "$ref": "#/properties/preferences/properties/customImages/properties/mascot"
+            },
+            "mascot_babyshark": {
+              "$ref": "#/properties/preferences/properties/customImages/properties/mascot_babyshark"
+            },
+            "mascot_pororo": {
+              "$ref": "#/properties/preferences/properties/customImages/properties/mascot_pororo"
+            },
+            "mascot_tayo": {
+              "$ref": "#/properties/preferences/properties/customImages/properties/mascot_tayo"
+            },
+            "mascot_numberblocks": {
+              "$ref": "#/properties/preferences/properties/customImages/properties/mascot_numberblocks"
+            },
+            "stamp": {
+              "$ref": "#/properties/preferences/properties/customImages/properties/stamp"
+            },
+            "stamp_babyshark": {
+              "$ref": "#/properties/preferences/properties/customImages/properties/stamp_babyshark"
+            },
+            "stamp_pororo": {
+              "$ref": "#/properties/preferences/properties/customImages/properties/stamp_pororo"
+            },
+            "stamp_tayo": {
+              "$ref": "#/properties/preferences/properties/customImages/properties/stamp_tayo"
+            },
+            "stamp_numberblocks": {
+              "$ref": "#/properties/preferences/properties/customImages/properties/stamp_numberblocks"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "afterSchoolImages": {
+      "type": "object",
+      "description": "R3 FEAT-004 §5.2: 하원 행동 키 4개를 모두 포함한다. 각 값은 이미지 data URL 또는 null이고 v1과 같은 2,000,000자 상한을 따른다.",
+      "properties": {
+        "shoes_away": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 2000000,
+          "pattern": "^data:image/[A-Za-z0-9.+-]+(?:;[^,\r\n]*)?,[^\r\n]*(?![\\s\\S])"
+        },
+        "outerwear_away": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 2000000,
+          "pattern": "^data:image/[A-Za-z0-9.+-]+(?:;[^,\r\n]*)?,[^\r\n]*(?![\\s\\S])"
+        },
+        "bag_away": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 2000000,
+          "pattern": "^data:image/[A-Za-z0-9.+-]+(?:;[^,\r\n]*)?,[^\r\n]*(?![\\s\\S])"
+        },
+        "wash_hands": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 2000000,
+          "pattern": "^data:image/[A-Za-z0-9.+-]+(?:;[^,\r\n]*)?,[^\r\n]*(?![\\s\\S])"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "shoes_away",
+        "outerwear_away",
+        "bag_away",
+        "wash_hands"
+      ]
+    },
+    "afterSchoolImagesByTheme": {
+      "type": "object",
+      "description": "R5: 선택 필드. 등록한 테마와 행동 키만 포함하는 최대 16슬롯이다. 빈 맵·키 생략·null은 하원 공통 afterSchoolImages를 참조한다. 등원 그림이나 afterSchoolSettings.customImages에 행동 그림을 넣지 않는다.",
+      "properties": {
+        "babyshark": {
+          "$ref": "#/$defs/afterSchoolThemeImages"
+        },
+        "pororo": {
+          "$ref": "#/$defs/afterSchoolThemeImages"
+        },
+        "tayo": {
+          "$ref": "#/$defs/afterSchoolThemeImages"
+        },
+        "numberblocks": {
+          "$ref": "#/$defs/afterSchoolThemeImages"
+        }
+      },
+      "additionalProperties": false
+    },
+    "days": {
+      "type": "object",
+      "description": "Asia/Seoul 적용일 YYYY-MM-DD를 키로 하는 일별 기록. 빈 객체도 허용한다. 보존 기간이나 자동 삭제 정책을 정의하지 않는다.",
+      "propertyNames": {
+        "$ref": "#/$defs/date"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/day"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "afterSchoolThemeImages": {
+      "type": "object",
+      "properties": {
+        "shoes_away": {
+          "$ref": "#/properties/afterSchoolImages/properties/shoes_away"
+        },
+        "outerwear_away": {
+          "$ref": "#/properties/afterSchoolImages/properties/outerwear_away"
+        },
+        "bag_away": {
+          "$ref": "#/properties/afterSchoolImages/properties/bag_away"
+        },
+        "wash_hands": {
+          "$ref": "#/properties/afterSchoolImages/properties/wash_hands"
+        }
+      },
+      "additionalProperties": false
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991,
+      "description": "JavaScript Number의 안전한 정수 범위 내 비음수 리비전. 증가 시에도 이 범위를 넘어서는 안 된다."
+    },
+    "date": {
+      "type": "string",
+      "minLength": 10,
+      "maxLength": 10,
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "format": "date"
+    },
+    "mediaRecordId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "pattern": "^(?!(?:[bB][lL][oO][bB]|[dD][aA][tT][aA]):)",
+      "description": "R3 FEAT-004 §5.3: 저장 레코드 ID 또는 null. 빈 ID, Blob 객체, object URL과 data URL은 허용하지 않는다. 레코드의 실제 존재와 루틴·테마·단계 소속은 소비자가 확인한다."
+    },
+    "day": {
+      "type": "object",
+      "required": [
+        "lastSelectedRoutineId",
+        "morning",
+        "after_school"
+      ],
+      "properties": {
+        "lastSelectedRoutineId": {
+          "enum": [
+            "morning",
+            "after_school"
+          ]
+        },
+        "morning": {
+          "$ref": "#/$defs/morningRun"
+        },
+        "after_school": {
+          "$ref": "#/$defs/afterSchoolRun"
+        }
+      },
+      "additionalProperties": false
+    },
+    "run": {
+      "type": "object",
+      "description": "루틴별 하루 진행. doneOrder는 실제 완료 순서이며, 중복 없이 steps에서 done인 단계만 정확히 한 번씩 포함한다. pending과 skipped는 포함하지 않는다. 순서의 시간적 진실성은 상태 전이에서 확인한다.",
+      "required": [
+        "steps",
+        "doneOrder",
+        "finaleClaimed",
+        "mediaSelectionByTheme"
+      ],
+      "properties": {
+        "steps": {
+          "type": "object"
+        },
+        "doneOrder": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true,
+          "maxItems": 4
+        },
+        "finaleClaimed": {
+          "type": "boolean",
+          "description": "이 날짜와 루틴에서 완료 축하를 이미 사용했는지 나타낸다. 취소 후에도 true를 유지할 수 있으므로 현재 모든 단계의 완료 여부와 동치가 아니다."
+        },
+        "mediaSelectionByTheme": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "morningRun": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/run"
+        },
+        {
+          "if": {
+            "properties": {
+              "steps": {
+                "properties": {
+                  "step1": {
+                    "const": "done"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "doneOrder": {
+                "contains": {
+                  "const": "step1"
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "doneOrder": {
+                "not": {
+                  "contains": {
+                    "const": "step1"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "steps": {
+                "properties": {
+                  "step2": {
+                    "const": "done"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "doneOrder": {
+                "contains": {
+                  "const": "step2"
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "doneOrder": {
+                "not": {
+                  "contains": {
+                    "const": "step2"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "steps": {
+                "properties": {
+                  "step3": {
+                    "const": "done"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "doneOrder": {
+                "contains": {
+                  "const": "step3"
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "doneOrder": {
+                "not": {
+                  "contains": {
+                    "const": "step3"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "steps": {
+                "properties": {
+                  "step4": {
+                    "const": "done"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "doneOrder": {
+                "contains": {
+                  "const": "step4"
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "doneOrder": {
+                "not": {
+                  "contains": {
+                    "const": "step4"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "steps": {
+          "type": "object",
+          "required": [
+            "step1",
+            "step2",
+            "step3",
+            "step4"
+          ],
+          "properties": {
+            "step1": {
+              "enum": [
+                "pending",
+                "done"
+              ]
+            },
+            "step2": {
+              "enum": [
+                "pending",
+                "done"
+              ]
+            },
+            "step3": {
+              "enum": [
+                "pending",
+                "done"
+              ]
+            },
+            "step4": {
+              "enum": [
+                "pending",
+                "done"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "doneOrder": {
+          "items": {
+            "enum": [
+              "step1",
+              "step2",
+              "step3",
+              "step4"
+            ]
+          }
+        },
+        "mediaSelectionByTheme": {
+          "type": "object",
+          "description": "등록된 테마와 해당 루틴의 단계만 허용한다. 선택한 저장 레코드 ID 또는 null을 기록한다. 아직 선택하지 않은 테마와 단계는 생략할 수 있다. Blob과 object URL을 저장하지 않는다.",
+          "properties": {
+            "babyshark": {
+              "type": "object",
+              "properties": {
+                "step1": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "step2": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "step3": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "step4": {
+                  "$ref": "#/$defs/mediaRecordId"
+                }
+              },
+              "additionalProperties": false
+            },
+            "pororo": {
+              "type": "object",
+              "properties": {
+                "step1": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "step2": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "step3": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "step4": {
+                  "$ref": "#/$defs/mediaRecordId"
+                }
+              },
+              "additionalProperties": false
+            },
+            "tayo": {
+              "type": "object",
+              "properties": {
+                "step1": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "step2": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "step3": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "step4": {
+                  "$ref": "#/$defs/mediaRecordId"
+                }
+              },
+              "additionalProperties": false
+            },
+            "numberblocks": {
+              "type": "object",
+              "properties": {
+                "step1": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "step2": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "step3": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "step4": {
+                  "$ref": "#/$defs/mediaRecordId"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    "afterSchoolRun": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/run"
+        },
+        {
+          "if": {
+            "properties": {
+              "steps": {
+                "properties": {
+                  "shoes_away": {
+                    "const": "done"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "doneOrder": {
+                "contains": {
+                  "const": "shoes_away"
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "doneOrder": {
+                "not": {
+                  "contains": {
+                    "const": "shoes_away"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "steps": {
+                "properties": {
+                  "outerwear_away": {
+                    "const": "done"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "doneOrder": {
+                "contains": {
+                  "const": "outerwear_away"
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "doneOrder": {
+                "not": {
+                  "contains": {
+                    "const": "outerwear_away"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "steps": {
+                "properties": {
+                  "bag_away": {
+                    "const": "done"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "doneOrder": {
+                "contains": {
+                  "const": "bag_away"
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "doneOrder": {
+                "not": {
+                  "contains": {
+                    "const": "bag_away"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "steps": {
+                "properties": {
+                  "wash_hands": {
+                    "const": "done"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "doneOrder": {
+                "contains": {
+                  "const": "wash_hands"
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "doneOrder": {
+                "not": {
+                  "contains": {
+                    "const": "wash_hands"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "steps": {
+          "type": "object",
+          "required": [
+            "shoes_away",
+            "outerwear_away",
+            "bag_away",
+            "wash_hands"
+          ],
+          "properties": {
+            "shoes_away": {
+              "enum": [
+                "pending",
+                "done"
+              ]
+            },
+            "outerwear_away": {
+              "enum": [
+                "pending",
+                "done",
+                "skipped"
+              ]
+            },
+            "bag_away": {
+              "enum": [
+                "pending",
+                "done"
+              ]
+            },
+            "wash_hands": {
+              "enum": [
+                "pending",
+                "done"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "doneOrder": {
+          "items": {
+            "enum": [
+              "shoes_away",
+              "outerwear_away",
+              "bag_away",
+              "wash_hands"
+            ]
+          }
+        },
+        "mediaSelectionByTheme": {
+          "type": "object",
+          "description": "등록된 테마와 해당 루틴의 단계만 허용한다. 선택한 저장 레코드 ID 또는 null을 기록한다. 아직 선택하지 않은 테마와 단계는 생략할 수 있다. Blob과 object URL을 저장하지 않는다.",
+          "properties": {
+            "babyshark": {
+              "type": "object",
+              "properties": {
+                "shoes_away": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "outerwear_away": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "bag_away": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "wash_hands": {
+                  "$ref": "#/$defs/mediaRecordId"
+                }
+              },
+              "additionalProperties": false
+            },
+            "pororo": {
+              "type": "object",
+              "properties": {
+                "shoes_away": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "outerwear_away": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "bag_away": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "wash_hands": {
+                  "$ref": "#/$defs/mediaRecordId"
+                }
+              },
+              "additionalProperties": false
+            },
+            "tayo": {
+              "type": "object",
+              "properties": {
+                "shoes_away": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "outerwear_away": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "bag_away": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "wash_hands": {
+                  "$ref": "#/$defs/mediaRecordId"
+                }
+              },
+              "additionalProperties": false
+            },
+            "numberblocks": {
+              "type": "object",
+              "properties": {
+                "shoes_away": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "outerwear_away": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "bag_away": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "wash_hands": {
+                  "$ref": "#/$defs/mediaRecordId"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    }
+  }
+}

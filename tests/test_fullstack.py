@@ -89,7 +89,7 @@ def test_schema_contract_alignment() -> None:
         assert validator.is_valid(payload), list(validator.iter_errors(payload))
         assert validate_dashboard_state(payload) == payload
 
-    # Legacy location & legacy 6-key customImages payloads normalize cleanly to 10 keys + FIXED_LOCATION
+    # Preserve the old six-key upload payload while normalizing all four actual themes.
     busan_migrated = validate_dashboard_state(
         {
             **base,
@@ -110,7 +110,16 @@ def test_schema_contract_alignment() -> None:
     assert busan_migrated["customImages"]["mascot_pororo"] is None
     assert busan_migrated["customImages"]["stamp_babyshark"] is None
     assert busan_migrated["customImages"]["stamp_pororo"] is None
+    assert set(busan_migrated["customImages"]) == {
+        "mascot", "stamp", "step1", "step2", "step3", "step4",
+        *(f"{slot}_{theme}" for slot in ("mascot", "stamp")
+          for theme in ("babyshark", "pororo", "tayo", "numberblocks")),
+    }
     assert validator.is_valid(busan_migrated)
+    for theme in ("babyshark", "pororo", "tayo", "numberblocks"):
+        themed = validate_dashboard_state({**base, "theme": theme})
+        assert themed["theme"] == theme
+        assert validator.is_valid(themed)
 
     invalid_full_payloads = [
         {**base, "theme": "pikachu"},
@@ -210,14 +219,15 @@ def test_web_ui_contracts_and_js_logic() -> None:
     assert "data-reduced-motion" in css
 
     # Relative PWA paths for subpath HTTPS hosting (GitHub Pages / Cloudflare Pages)
-    assert 'href="./manifest.json"' in html
     release = re.search(r'^const CACHE_VERSION = "([^"]+)";$', sw_js, re.M)[1]
+    assert release == "v26"
+    assert 'href="./manifest.json"' in html
     assert f'href="./styles.css?release={release}"' in html
     assert f'src="./app.js?release={release}"' in html
     assert manifest["start_url"] == "./"
     assert manifest["scope"] == "./"
     assert '"./sw.js"' in app_js and '"./index.html"' in sw_js and '"./media_store.js"' in sw_js
-    for audio_asset in ("stamp-audio.js", "audio/stamp.wav", "audio/paper.wav", "audio/ready.wav"):
+    for audio_asset in ("stamp-audio.js", "audio/stamp.wav", "audio/paper.wav", "audio/ready.wav", "audio/ready-3.wav"):
         assert json.dumps(f"./{audio_asset}") in sw_js
     assert {icon["sizes"] for icon in manifest["icons"]} >= {"192x192", "512x512"}
     for icon in manifest["icons"]:
@@ -409,9 +419,10 @@ assert.equal(resolveThemeMascotUrl({{ theme: 'pororo', customImages: {{}} }}), n
     assert proc.returncode == 0, f"JS module unit tests failed:\n{proc.stderr}\n{proc.stdout}"
 
 
-def test_fullstack_loopback_http_and_ui() -> None:
+def test_fullstack_loopback_http_and_ui(tmp_path: Path) -> None:
     root = Path(__file__).resolve().parents[1]
-    srv = start_server(root / "web", store={"items": ["seed"]}, port=0)
+    srv = start_server(root / "web", store={"items": ["seed"]}, port=0,
+                       state_file=tmp_path / "state.json", state_v2_file=tmp_path / "state-v2.json")
     th = threading.Thread(target=srv.serve_forever, daemon=True)
     th.start()
     opener = build_opener(ProxyHandler({}))
@@ -423,7 +434,7 @@ def test_fullstack_loopback_http_and_ui() -> None:
         for asset in ("/styles.css", "/assets.js", "/media_store.js", "/app.js", "/manifest.json", "/sw.js"):
             resp = opener.open(base + asset, timeout=5)
             assert resp.status == 200
-        for effect in ("stamp", "paper", "ready"):
+        for effect in ("stamp", "paper", "ready", "ready-3"):
             with opener.open(f"{base}/audio/{effect}.wav", timeout=5) as resp:
                 assert resp.headers.get_content_type() == "audio/wav"
                 assert resp.read(4) == b"RIFF"
@@ -437,8 +448,13 @@ def test_fullstack_loopback_http_and_ui() -> None:
             "ok": True,
             "items": 1,
             "app": "family_dashboard",
-            "themes": ["babyshark", "pororo"],
+            "themes": ["babyshark", "pororo", "tayo", "numberblocks"],
+            "stateApiVersions": [1, 2],
+            "legacyStateAvailable": False,
         }
+        # FEAT-004 §9.2: v2 starts independently, without overwriting the v1 endpoint.
+        v2_initial = json.loads(opener.open(base + "/api/v2/state", timeout=5).read())
+        assert v2_initial == {"serverRevision": 0, "state": None}
 
         state = json.loads(opener.open(base + "/api/state", timeout=5).read().decode("utf-8"))
         assert state["theme"] == "babyshark"
@@ -467,6 +483,14 @@ def test_fullstack_loopback_http_and_ui() -> None:
         assert refetched["theme"] == "pororo"
         assert refetched["stepsCompleted"] == [True, True, False, False]
 
+        partial_req = Request(
+            base + "/api/state", data=json.dumps({"childName": "별이"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST",
+        )
+        partial = json.loads(opener.open(partial_req, timeout=5).read())
+        assert partial == {**refetched, "childName": "별이"}
+        assert json.loads(opener.open(base + "/api/v2/state", timeout=5).read()) == v2_initial
+
         bad_req = Request(
             base + "/api/state",
             data=json.dumps({**state, "theme": "pikachu"}).encode("utf-8"),
@@ -476,6 +500,7 @@ def test_fullstack_loopback_http_and_ui() -> None:
         with pytest.raises(HTTPError) as exc_info:
             opener.open(bad_req, timeout=5)
         assert exc_info.value.code == 400
+        assert json.loads(opener.open(base + "/api/state", timeout=5).read()) == partial
     finally:
         srv.shutdown()
         srv.server_close()
@@ -526,3 +551,39 @@ def test_fullstack_loopback_http_and_ui() -> None:
             ),
             encoding="utf-8",
         )
+
+
+def test_local_install_accepts_parallel_assets_and_preserves_legacy_partial_writes(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    import socket
+    import threading
+    from urllib.request import Request, urlopen
+
+    from app.server import start_server
+
+    web = Path(__file__).resolve().parents[1] / "web"
+    state_file = tmp_path / "dashboard.json"
+    server = start_server(web, state_file=state_file)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    origin = f"http://127.0.0.1:{server.server_port}"
+
+    def update(patch):
+        request = Request(origin + "/api/state", data=json.dumps(patch).encode(),
+                          headers={"Content-Type": "application/json"}, method="POST")
+        with urlopen(request, timeout=5) as response:
+            return response.status
+
+    try:
+        # A browser may reserve a connection before requesting a versioned asset.
+        with socket.create_connection(server.server_address, timeout=5):
+            with urlopen(origin + "/sw.js", timeout=5) as response:
+                assert response.status == 200 and b"CACHE_VERSION" in response.read()
+            with ThreadPoolExecutor(2) as executor:
+                assert list(executor.map(update, [{"theme": "pororo"}, {"childName": "시험 호칭"}])) == [200, 200]
+        saved = json.loads(state_file.read_text(encoding="utf-8"))
+        assert (saved["theme"], saved["childName"]) == ("pororo", "시험 호칭")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)

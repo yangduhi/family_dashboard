@@ -1,0 +1,615 @@
+import * as assets from "./assets.js?release=v26";
+import { getRoutineSettings, seoulDateKey } from "./routine_state.js?release=v26";
+import { afterSchoolArt } from "./after_school_view.js?release=v26";
+import {
+  loadRoutineMedia, clearRoutineMedia, importRoutineMedia, routineStepIds,
+  selectRoutineMedia, resolveRoutineStepMedia,
+} from "./routine_media.js?release=v26";
+
+const MODE_LABEL = { morning: "등원", after_school: "하원" };
+const AFTER_TITLES = ["신발 정리", "겉옷 정리", "가방 정리", "손 씻기"];
+const SOURCE_LABEL = { "theme-fixed": "테마 고정 그림", "common-fixed": "공통 고정 그림", pool: "모음", default: "기본 내장 그림" };
+const ERROR_MESSAGE = {
+  REVISION_CONFLICT: "진행을 새로 불러왔어요. 다시 눌러 주세요.",
+  STORAGE_WRITE_FAILED: "저장하지 못했어요. 한 번 더 눌러 주세요.",
+  INVALID_STORED_STATE: "저장 자료를 확인할 수 없습니다. 복구가 필요합니다.",
+};
+
+export function getEditorRunContext(document, childContext, routineId, now = new Date()) {
+  routineStepIds(routineId);
+  return { routineId, dateKey: childContext.routineId === routineId ? childContext.dateKey : seoulDateKey(now) };
+}
+
+export function getRoutineEditorSettings(document, routineId) {
+  return getRoutineSettings(document, routineId);
+}
+
+export async function readRoutineFixedImage(file, slot, dom = globalThis.document) {
+  const mime = (file.type || ({ png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml" })[file.name?.split(".").at(-1)?.toLowerCase()] || "").toLowerCase();
+  if (!/^image\/(png|jpeg|gif|webp|svg\+xml)$/.test(mime)) throw new Error("PNG·JPG·GIF·WebP·SVG 이미지를 선택해 주세요.");
+  if (slot.startsWith("mascot") && (mime === "image/svg+xml" || /\.svgz?$/i.test(file.name))) {
+    throw new Error("마스코트는 기본 그림을 사용하거나 PNG·JPG·GIF·WebP로 등록해 주세요.");
+  }
+  if (file.size > 52_428_800) throw new Error("이미지는 50MB 이하여야 합니다.");
+  if (["image/gif", "image/webp", "image/svg+xml"].includes(mime) && file.size > 900_000) {
+    throw new Error("900KB 초과 이미지는 행동 그림 모음에 추가해 주세요.");
+  }
+  const url = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).replace(/^data:[^;,]*/, `data:${mime}`));
+    reader.onerror = reader.onabort = () => reject(new Error("이미지 파일을 읽을 수 없습니다."));
+    reader.readAsDataURL(file);
+  });
+  if (["image/gif", "image/webp", "image/svg+xml"].includes(mime)) return url;
+  const image = await new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("이미지 디코딩에 실패했습니다."));
+    img.src = url;
+  });
+  if (mime === "image/png" && Math.max(image.width, image.height) <= 512 && file.size <= 900_000) return url;
+  const scale = Math.min(1, 512 / Math.max(image.width, image.height));
+  const canvas = dom.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(image.width * scale));
+  canvas.height = Math.max(1, Math.round(image.height * scale));
+  canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL(mime === "image/png" ? "image/png" : "image/jpeg", 0.86);
+}
+
+/** Owns parent controls only. Child state, effects, gestures and dialog focus remain with app.js. */
+export function createRoutineSettings({
+  getDocument, getContext, commit, onClose = () => {}, onMediaChange = () => {},
+  onPreviewSound = () => {}, onRetryMirror = async () => {}, getMirrorStatus = () => null,
+  now = () => new Date(), dom = globalThis.document,
+  media = { loadRoutineMedia, clearRoutineMedia, importRoutineMedia, selectRoutineMedia },
+  readFixedImage = readRoutineFixedImage,
+}) {
+  if (![getDocument, getContext, commit].every((fn) => typeof fn === "function")) throw new TypeError("설정 상태와 커밋 함수가 필요합니다.");
+  const byId = (id) => dom.getElementById(id);
+  const dialog = byId("parent-dialog");
+  const fields = byId("routine-editor-fields");
+  const primary = byId("routine-primary-settings");
+  primary.append(byId("routine-child-name-field"), byId("routine-feedback-toggles"));
+  const records = byId("routine-record-actions");
+  records.querySelector(".btn-row").prepend(byId("coat-actions"));
+  const actionMedia = byId("routine-action-media");
+  actionMedia.querySelector(".media-pool-head").after(byId("media-pool-grid"));
+  fields.insertBefore(byId("routine-morning-settings"), records);
+  fields.append(byId("routine-extra-feedback"), byId("routine-device-settings"));
+  byId("routine-device-settings").append(byId("routine-location-field"), byId("shell-release"));
+  const body = dialog.querySelector(".dialog-body");
+  body.append(byId("supplies-details"));
+  const tabs = [...dialog.querySelectorAll("[data-editor-routine]")];
+  let editorRoutineId = getContext().routineId;
+  let generation = 0;
+  let pending = Promise.resolve(true);
+  let statusVersion = 0;
+  let activeOperation = 0;
+  let errorVersion = 0;
+  let activeErrorVersion = 0;
+  let saveError = null;
+  let confirming = false;
+  let destroyed = false;
+  const listeners = [];
+  const urls = new Set();
+  const fileReads = new Set();
+  const ownRevisions = new Map();
+  const fieldTickets = new Map();
+  let fieldTicket = 0;
+
+  const listen = (node, type, listener) => {
+    node.addEventListener(type, listener);
+    listeners.push(() => node.removeEventListener(type, listener));
+  };
+  const note = (message, id = "save-status-note") => { byId(id).textContent = message; };
+  const getEditorContext = () => getEditorRunContext(getDocument(), getContext(), editorRoutineId, now());
+  const progressSignature = (document, target) => {
+    const run = document.days?.[target.dateKey]?.[target.routineId];
+    return JSON.stringify({ steps: Object.fromEntries(routineStepIds(target.routineId).map((id) => [id, run?.steps?.[id] ?? "pending"])),
+      doneOrder: run?.doneOrder ?? [], finaleClaimed: run?.finaleClaimed ?? false });
+  };
+  const capture = () => {
+    const document = getDocument();
+    const context = getEditorContext();
+    return { ...context, themeId: getRoutineEditorSettings(document, editorRoutineId).theme,
+      expectedRevision: document.revision, generation, progressBaseline: progressSignature(document, context),
+      selectionBaseline: JSON.stringify(document.days?.[context.dateKey]?.[context.routineId]?.mediaSelectionByTheme ?? {}) };
+  };
+  const isVisible = (target) => !destroyed && target.generation === generation;
+  const command = (target, type, payload) => ({ context: { dateKey: target.dateKey, routineId: target.routineId },
+    expectedRevision: target.expectedRevision, type, payload });
+  const updatePayload = (patch = {}) => ({ preferencesPatch: {}, feedbackPatch: {}, afterSchoolImagesPatch: {}, ...patch });
+
+  function enqueue(work) {
+    const operation = ++statusVersion;
+    const observedErrorVersion = errorVersion;
+    pending = pending.then(async (previousSuccess) => {
+      if (destroyed) return false;
+      activeOperation = operation;
+      activeErrorVersion = observedErrorVersion;
+      try { await work(previousSuccess); return true; }
+      catch (error) {
+        saveError = error;
+        errorVersion += 1;
+        note(ERROR_MESSAGE[error.code] || error.message || ERROR_MESSAGE.STORAGE_WRITE_FAILED);
+        return false;
+      }
+    });
+    return pending;
+  }
+
+  async function send(target, type, payload) {
+    const operation = activeOperation;
+    let revision = target.expectedRevision;
+    const document = getDocument();
+    const observedRevision = document.revision;
+    if (revision < observedRevision) {
+      let ownedRevision = revision;
+      while (ownedRevision < observedRevision && ownRevisions.has(ownedRevision)) ownedRevision = ownRevisions.get(ownedRevision);
+      const sameTheme = getRoutineEditorSettings(document, target.routineId).theme === target.themeId;
+      const sameTarget = type === "updatePreferences" || type === "selectRoutine" ? sameTheme
+        : type === "setMediaSelection" ? sameTheme && target.selectionBaseline === JSON.stringify(document.days?.[target.dateKey]?.[target.routineId]?.mediaSelectionByTheme ?? {})
+          : sameTheme && target.progressBaseline === progressSignature(document, target);
+      // Advance only a complete chain of this editor's commits, with the original target intact.
+      // A missing edge belongs to another writer; retain the original revision for rejection.
+      if (ownedRevision === observedRevision && sameTarget) revision = ownedRevision;
+    }
+    let result;
+    try { result = await commit(command({ ...target, expectedRevision: revision }, type, payload)); }
+    catch (error) { error.commandType = type; throw error; }
+    if (result?.ok === false || result?.error) {
+      const error = new Error(result.error?.message || ERROR_MESSAGE.STORAGE_WRITE_FAILED);
+      error.code = result.error?.code || result.code;
+      error.commandType = type;
+      throw error;
+    }
+    if (result?.document?.revision === revision + 1) ownRevisions.set(revision, result.document.revision);
+    if (activeErrorVersion === errorVersion) saveError = null;
+    if (!saveError && isVisible(target) && operation === statusVersion) note(`${MODE_LABEL[target.routineId]} 설정을 저장했습니다.`);
+    return result;
+  }
+
+  function appendButton(parent, label, callback, data = {}) {
+    const button = dom.createElement("button");
+    button.type = "button";
+    button.className = "clear-img-btn";
+    button.textContent = label;
+    Object.assign(button.dataset, data);
+    button.addEventListener("click", callback);
+    parent.append(button);
+    return button;
+  }
+
+  function upload(parent, label, data, handler, multiple = false, accept = "image/*") {
+    const wrapper = dom.createElement("label");
+    wrapper.className = "upload-file-label";
+    wrapper.append(label);
+    const input = dom.createElement("input");
+    input.type = "file";
+    input.multiple = multiple;
+    input.accept = accept;
+    Object.assign(input.dataset, data);
+    input.addEventListener("change", (event) => {
+      const files = [...(event.target.files || [])];
+      event.target.value = "";
+      if (files.length) handler(files);
+    });
+    wrapper.append(input);
+    parent.append(wrapper);
+    return input;
+  }
+
+  function releaseUrls() { for (const url of urls) URL.revokeObjectURL(url); urls.clear(); }
+
+  function defaultImage(routineId, stepId) {
+    const art = routineId === "morning" ? assets.STEP_ILLUSTRATIONS?.[stepId]
+      : afterSchoolArt(stepId);
+    const style = dom.defaultView?.getComputedStyle(dialog);
+    const themed = art?.replace(/var\((--[\w-]+)\)/g, (_, name) => style?.getPropertyValue(name).trim() || "Canvas");
+    return themed ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(themed)}` : null;
+  }
+
+  function preview(parent, resolved, title) {
+    if (resolved.url) {
+      const image = dom.createElement("img");
+      image.className = "routine-image-preview";
+      image.alt = `${title} 미리보기`;
+      const reduceMotion = getRoutineEditorSettings(getDocument(), editorRoutineId).feedback?.reduceMotion
+        || dom.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      if (reduceMotion) image.onload = () => {
+        if (!image.isConnected) return;
+        const still = dom.createElement("canvas");
+        still.className = image.className;
+        still.width = Math.min(512, image.naturalWidth) || 1;
+        still.height = Math.max(1, Math.round(still.width * image.naturalHeight / (image.naturalWidth || 1)));
+        still.setAttribute("role", "img");
+        still.setAttribute("aria-label", image.alt);
+        try { still.getContext("2d").drawImage(image, 0, 0, still.width, still.height); image.replaceWith(still); }
+        catch { image.hidden = true; }
+      };
+      image.src = resolved.url;
+      parent.append(image);
+    }
+    const source = dom.createElement("p");
+    source.className = "status-note";
+    source.dataset.mediaSource = resolved.source;
+    source.textContent = `표시 출처: ${SOURCE_LABEL[resolved.source]}`;
+    parent.append(source);
+  }
+
+  async function refreshMedia(target) {
+    const pool = await media.loadRoutineMedia(target);
+    if (!isVisible(target)) return;
+    releaseUrls();
+    const document = getDocument();
+    const settings = getRoutineEditorSettings(document, target.routineId);
+    const run = document.days?.[target.dateKey]?.[target.routineId];
+    const grid = byId("media-pool-grid");
+    const fixedGrid = byId("custom-image-grid");
+    grid.replaceChildren();
+    fixedGrid.replaceChildren();
+    const steps = routineStepIds(target.routineId).map((id, index) => ({ id, title:
+      target.routineId === "morning" ? assets.STEP_META[index].title : AFTER_TITLES[index] }));
+    for (const step of steps) {
+      const records = pool[step.id] || [];
+      const selectedId = run?.mediaSelectionByTheme?.[target.themeId]?.[step.id];
+      const resolved = resolveRoutineStepMedia({ document, ...target, stepId: step.id, pool: records, selectedId,
+        defaultUrl: defaultImage(target.routineId, step.id), createObjectURL: (blob) => {
+          const url = URL.createObjectURL(blob); urls.add(url); return url;
+        } });
+      const card = dom.createElement("div");
+      card.className = "media-pool-card";
+      const head = dom.createElement("div");
+      head.className = "media-pool-card-head";
+      const title = dom.createElement("h4");
+      title.className = "image-slot-title";
+      title.textContent = `${step.title} · `;
+      const count = dom.createElement("span");
+      count.className = "media-pool-count";
+      count.textContent = `${records.length}개`;
+      title.append(count);
+      head.append(title);
+      card.append(head);
+      preview(card, resolved, step.title);
+      if (target.routineId === "after_school") {
+        card.classList.add("routine-step-tile");
+        card.dataset.customCard = step.id;
+        fixedCard(step.id, step.title, document.afterSchoolImagesByTheme?.[target.themeId]?.[step.id], null, true, card);
+      }
+      const poolActions = dom.createElement("div");
+      poolActions.className = "image-slot-actions routine-collection-actions";
+      card.append(poolActions);
+      upload(poolActions, "+ 모음 추가", { poolStep: step.id }, (files) => {
+        const original = { ...target, expectedRevision: getDocument().revision, stepId: step.id };
+        enqueue(() => importFiles(original, files));
+      }, true);
+      appendButton(poolActions, "모음 비우기", () => {
+        const original = { ...target, expectedRevision: getDocument().revision, stepId: step.id };
+        enqueue(async () => {
+          await media.clearRoutineMedia(original);
+          await updateSelection(original);
+          await onMediaChange(original, { reason: "clear-slot" });
+          if (isVisible(original)) { await render(); note("해당 행동 모음을 비웠습니다.", "media-pool-status"); }
+        });
+      }, { clearPoolStep: step.id }).disabled = !records.length;
+      grid.append(card);
+      const fixed = target.routineId === "after_school" ? document.afterSchoolImagesByTheme?.[target.themeId]?.[step.id]
+        : settings.customImages?.[step.id];
+      if (target.routineId === "morning") fixedCard(step.id, `${assets.THEMES[target.themeId].badge} · ${step.title}`, fixed, resolved, true);
+    }
+    for (const key of ["mascot", ...Object.keys(assets.THEMES).map((theme) => `mascot_${theme}`), "stamp", ...Object.keys(assets.THEMES).map((theme) => `stamp_${theme}`)]) {
+      const [kind, theme] = key.split("_");
+      const label = `${theme ? assets.THEMES[theme].badge : "공통"} ${kind === "mascot" ? "마스코트" : "도장"}`;
+      fixedCard(key, label, settings.customImages?.[key], null, false);
+    }
+
+    function fixedCard(key, label, value, resolved, actionImage, parent = fixedGrid) {
+      const card = dom.createElement("div");
+      card.className = "image-slot-card";
+      if (parent === fixedGrid) card.dataset.customCard = key;
+      if (parent !== fixedGrid) card.classList.add("routine-tile-fixed");
+      const title = dom.createElement("h4");
+      title.className = "image-slot-title";
+      title.textContent = `${label} (${value ? "등록됨" : "기본 그림"})`;
+      card.append(title);
+      if (resolved) preview(card, resolved, label);
+      upload(card, parent === fixedGrid ? "📷 바꾸기" : "고정 등록·교체", { customSlot: key }, (files) => {
+        const original = { ...target, expectedRevision: getDocument().revision, stepId: key };
+        // File decoding must not block tab/theme edits. Merge only the original unchanged slot.
+        const before = fixedValue(getDocument(), original, actionImage);
+        const reading = readFixedImage(files[0], key, dom).then((image) => enqueue(async () => {
+          if (fixedValue(getDocument(), original, actionImage) !== before) {
+            throw Object.assign(new Error(ERROR_MESSAGE.REVISION_CONFLICT), { code: "REVISION_CONFLICT" });
+          }
+          await writeFixed({ ...original, expectedRevision: getDocument().revision }, image, actionImage);
+        }), (error) => enqueue(() => { throw error; }));
+        fileReads.add(reading);
+        reading.finally(() => fileReads.delete(reading));
+      }, false, key.startsWith("mascot") ? "image/png,image/jpeg,image/gif,image/webp" : "image/*");
+      appendButton(card, parent === fixedGrid ? "기본" : "고정 해제", () => {
+        const original = { ...target, expectedRevision: getDocument().revision, stepId: key };
+        enqueue(() => writeFixed(original, null, actionImage));
+      }, { resetCustomSlot: key }).disabled = !value;
+      parent.append(card);
+    }
+  }
+
+  function fixedValue(document, target, actionImage) {
+    return actionImage && target.routineId === "after_school"
+      ? document.afterSchoolImagesByTheme?.[target.themeId]?.[target.stepId] ?? null
+      : getRoutineEditorSettings(document, target.routineId).customImages?.[target.stepId] ?? null;
+  }
+
+  async function writeFixed(target, value, actionImage) {
+    const patch = actionImage && target.routineId === "after_school"
+      ? { afterSchoolThemeImagePatch: { themeId: target.themeId, stepId: target.stepId, value } }
+      : { preferencesPatch: { customImages: { [target.stepId]: value } } };
+    await send(target, "updatePreferences", updatePayload(patch));
+    await onMediaChange(target, { reason: "fixed-image" });
+    if (isVisible(target)) await render();
+  }
+
+  async function updateSelection(target, reroll = false) {
+    const pool = await media.loadRoutineMedia(target);
+    const previous = getDocument().days?.[target.dateKey]?.[target.routineId]?.mediaSelectionByTheme?.[target.themeId] || {};
+    const selection = media.selectRoutineMedia({ ...target, pool, previous: reroll ? previous : {} });
+    if (!reroll) for (const stepId of routineStepIds(target.routineId)) {
+      if (pool[stepId]?.some((item) => item.id === previous[stepId])) selection[stepId] = previous[stepId];
+    }
+    if (reroll || Object.entries(selection).some(([stepId, id]) => (previous[stepId] ?? null) !== id)) {
+      await send(target, "setMediaSelection", { themeId: target.themeId, selection });
+    }
+  }
+
+  async function importFiles(target, files) {
+    const result = await media.importRoutineMedia({ ...target, files });
+    const themes = Object.keys(result.byTheme || {}).filter((themeId) => result.byTheme[themeId] > 0);
+    for (const themeId of themes.length ? themes : [target.themeId]) {
+      const imported = { ...target, themeId, expectedRevision: getDocument().revision };
+      await updateSelection(imported);
+      await onMediaChange(imported, { reason: "upload" });
+    }
+    if (isVisible(target)) {
+      await render();
+      note(`${result.saved}개 저장 · 미분류 ${result.unclassified}개`, "media-pool-status");
+      const summary = byId("media-upload-summary");
+      summary.textContent = Object.keys(assets.THEMES).map((themeId) => `${assets.THEMES[themeId].name} ${result.byTheme?.[themeId] || 0}개`).join(" · ");
+      summary.hidden = false;
+    }
+  }
+
+  async function render() {
+    if (destroyed) return;
+    const target = capture();
+    const document = getDocument();
+    const settings = getRoutineEditorSettings(document, editorRoutineId);
+    const feedback = settings.feedback || {};
+    const run = document.days?.[target.dateKey]?.[target.routineId];
+    dialog.dataset.theme = settings.theme;
+    dialog.dataset.editorRoutineId = editorRoutineId;
+    byId("routine-editor-title").textContent = `${MODE_LABEL[editorRoutineId]} 설정`;
+    for (const tab of tabs) {
+      const selected = tab.dataset.editorRoutine === editorRoutineId;
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      const panel = byId(tab.getAttribute("aria-controls"));
+      if (selected && fields.parentElement !== panel) panel.append(fields);
+      panel.hidden = !selected;
+      panel.inert = !selected;
+    }
+    for (const node of fields.querySelectorAll("[data-morning-only]")) {
+      node.hidden = editorRoutineId !== "morning";
+      for (const input of node.querySelectorAll("input")) input.disabled = node.hidden;
+    }
+    for (const button of fields.querySelectorAll("[data-theme-choice]")) {
+      const selected = button.dataset.themeChoice === settings.theme;
+      button.classList.toggle("is-selected", selected);
+      button.setAttribute("aria-pressed", String(selected));
+    }
+    const inputs = { "input-child-name": settings.childName, "input-school-label": settings.schoolLabel,
+      "input-prep-start": settings.prepStartTime, "input-departure-time": settings.departureTime };
+    for (const [id, value] of Object.entries(inputs)) if (!fieldTickets.has(id) && dom.activeElement !== byId(id)) byId(id).value = value || "";
+    if (!fieldTickets.has("chk-sound")) byId("chk-sound").checked = settings.soundEnabled;
+    if (!fieldTickets.has("chk-final-jingle")) byId("chk-final-jingle").checked = feedback.finalJingle;
+    if (!fieldTickets.has("chk-reduce-motion")) byId("chk-reduce-motion").checked = feedback.reduceMotion;
+    byId("media-pool-theme-label").textContent = `${MODE_LABEL[editorRoutineId]} · 현재 테마: ${assets.THEMES[settings.theme].badge}`;
+    byId("routine-action-target").textContent = `대상: ${target.dateKey} (서울) · ${MODE_LABEL[editorRoutineId]}`;
+    byId("btn-parent-reset").textContent = `${MODE_LABEL[editorRoutineId]} 도장 초기화`;
+    byId("btn-parent-undo").textContent = `${MODE_LABEL[editorRoutineId]} 도장 취소`;
+    byId("btn-parent-undo").disabled = !run?.doneOrder?.length;
+    byId("coat-actions").hidden = editorRoutineId !== "after_school";
+    byId("btn-coat-skip").disabled = run?.steps?.outerwear_away === "done";
+    byId("btn-coat-skip").textContent = run?.steps?.outerwear_away === "skipped" ? "겉옷 다시 하기" : "겉옷 오늘 생략";
+    const mirror = getMirrorStatus();
+    byId("mirror-status").textContent = typeof mirror === "string" ? mirror : mirror?.message
+      || (mirror?.paused ? `서버 사본 전송을 중지했습니다 (${mirror.error || "충돌 확인 필요"}). 기기 자료는 유지됩니다.`
+        : mirror?.available ? `서버 사본 리비전: ${mirror.serverRevision ?? "확인 중"}` : "이 기기의 저장 자료를 사용합니다.");
+    byId("btn-retry-mirror").hidden = !mirror?.available || !(mirror.paused || mirror.error || mirror.retryable || mirror.conflict || mirror.status === "conflict" || mirror.status === "error");
+    try { await refreshMedia(target); }
+    catch (error) { if (isVisible(target)) note(error.message, "media-pool-status"); }
+  }
+
+  function selectTab(routineId, focus = false) {
+    routineStepIds(routineId);
+    editorRoutineId = routineId;
+    generation += 1;
+    fieldTickets.clear();
+    byId("media-upload-summary").hidden = true;
+    note("현재 모드·테마·날짜에 저장한 그림을 표시합니다.", "media-pool-status");
+    const result = render();
+    if (focus || tabs.includes(dom.activeElement)) tabs.find((tab) => tab.dataset.editorRoutine === routineId)?.focus();
+    return result;
+  }
+
+  function saveForm(target = capture()) {
+    const current = getRoutineEditorSettings(getDocument(), target.routineId);
+    const preferencesPatch = {};
+    const feedbackPatch = {};
+    const fieldsById = { "input-child-name": "childName", ...(target.routineId === "morning"
+      ? { "input-school-label": "schoolLabel", "input-prep-start": "prepStartTime", "input-departure-time": "departureTime" } : {}) };
+    for (const [id, key] of Object.entries(fieldsById)) {
+      const input = byId(id);
+      if (!input.checkValidity()) { input.reportValidity(); return Promise.resolve(false); }
+      const value = input.value.trim() || (key === "childName" ? "친구야" : key === "schoolLabel" ? "어린이집" : current[key]);
+      if (value !== current[key]) preferencesPatch[key] = value;
+    }
+    if (byId("chk-sound").checked !== current.soundEnabled) preferencesPatch.soundEnabled = byId("chk-sound").checked;
+    for (const [id, key] of [["chk-final-jingle", "finalJingle"], ["chk-reduce-motion", "reduceMotion"]]) {
+      if (byId(id).checked !== current.feedback?.[key]) feedbackPatch[key] = byId(id).checked;
+    }
+    if (!Object.keys(preferencesPatch).length && !Object.keys(feedbackPatch).length) return pending.then(() => true);
+    return enqueue(async () => {
+      await send(target, "updatePreferences", updatePayload({ preferencesPatch, feedbackPatch }));
+      if (isVisible(target)) await render();
+    });
+  }
+
+  function saveField(id) {
+    const target = capture();
+    const input = byId(id);
+    if (!input.checkValidity()) { input.reportValidity(); return; }
+    const keys = { "input-child-name": "childName", "input-school-label": "schoolLabel",
+      "input-prep-start": "prepStartTime", "input-departure-time": "departureTime", "chk-sound": "soundEnabled",
+      "chk-final-jingle": "finalJingle", "chk-reduce-motion": "reduceMotion" };
+    const key = keys[id];
+    const value = input.type === "checkbox" ? input.checked : input.value.trim()
+      || (key === "childName" ? "친구야" : key === "schoolLabel" ? "어린이집" : getRoutineEditorSettings(getDocument(), target.routineId)[key]);
+    const patch = ["finalJingle", "reduceMotion"].includes(key) ? { feedbackPatch: { [key]: value } }
+      : { preferencesPatch: { [key]: value } };
+    const ticket = ++fieldTicket;
+    fieldTickets.set(id, ticket);
+    enqueue(async () => {
+      await send(target, "updatePreferences", updatePayload(patch));
+      if (fieldTickets.get(id) === ticket) fieldTickets.delete(id);
+      if (isVisible(target)) await render();
+    }).then(() => { if (fieldTickets.get(id) === ticket) fieldTickets.delete(id); });
+  }
+
+  for (const tab of tabs) {
+    listen(tab, "click", () => selectTab(tab.dataset.editorRoutine));
+    listen(tab, "keydown", (event) => {
+      const index = tabs.indexOf(tab);
+      const next = { ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + tabs.length - 1) % tabs.length, Home: 0, End: tabs.length - 1 }[event.key];
+      if (next !== undefined) { event.preventDefault(); selectTab(tabs[next].dataset.editorRoutine, true); }
+    });
+  }
+  for (const id of ["input-child-name", "input-school-label", "input-prep-start", "input-departure-time", "chk-sound", "chk-final-jingle", "chk-reduce-motion"]) {
+    listen(byId(id), "change", () => { saveField(id); });
+  }
+  for (const button of fields.querySelectorAll("[data-theme-choice]")) listen(button, "click", () => {
+    const target = capture();
+    enqueue(async () => {
+      await send(target, "updatePreferences", updatePayload({ preferencesPatch: { theme: button.dataset.themeChoice } }));
+      const selected = { ...target, themeId: button.dataset.themeChoice, expectedRevision: getDocument().revision };
+      await updateSelection(selected);
+      await onMediaChange(selected, { reason: "theme" });
+      if (isVisible(target)) { generation += 1; await render(); }
+    });
+  });
+  for (const [id, type] of [["btn-parent-reset", "resetRoutine"], ["btn-parent-undo", "undo"], ["btn-coat-skip", "setCoatSkipped"]]) {
+    listen(byId(id), "click", () => {
+      const target = capture();
+      const run = getDocument().days?.[target.dateKey]?.[target.routineId];
+      const payload = type === "undo" ? { expectedStepId: run?.doneOrder?.at(-1) }
+        : type === "setCoatSkipped" ? { skipped: run?.steps?.outerwear_away !== "skipped" } : {};
+      enqueue(async () => { await send(target, type, payload); if (isVisible(target)) await render(); });
+    });
+  }
+  let batchTarget;
+  listen(byId("input-batch-media"), "click", () => { batchTarget = capture(); });
+  listen(byId("input-batch-media"), "change", (event) => {
+    const target = batchTarget || capture();
+    batchTarget = null;
+    const files = [...(event.target.files || [])];
+    event.target.value = "";
+    if (files.length) enqueue(() => importFiles(target, files));
+  });
+  listen(byId("btn-clear-theme-media"), "click", () => {
+    const target = capture();
+    enqueue(async () => {
+      await media.clearRoutineMedia(target);
+      await updateSelection(target);
+      await onMediaChange(target, { reason: "clear-theme" });
+      if (isVisible(target)) await render();
+    });
+  });
+  listen(byId("btn-reroll-media"), "click", () => {
+    const target = capture();
+    enqueue(async () => {
+      const pool = await media.loadRoutineMedia(target);
+      const document = getDocument();
+      const settings = getRoutineEditorSettings(document, target.routineId);
+      const steps = routineStepIds(target.routineId);
+      const fixed = (stepId) => target.routineId === "after_school"
+        ? document.afterSchoolImagesByTheme?.[target.themeId]?.[stepId] || document.afterSchoolImages?.[stepId]
+        : settings.customImages?.[stepId];
+      const counts = steps.map((stepId) => pool[stepId]?.length || 0);
+      const total = counts.reduce((sum, count) => sum + count, 0);
+      const candidates = steps.filter((stepId, index) => counts[index] >= 2);
+      const visible = candidates.filter((stepId) => ["tayo", "numberblocks"].includes(target.themeId) || !fixed(stepId));
+      await updateSelection(target, true);
+      await onMediaChange(target, { reason: "reroll" });
+      if (isVisible(target)) {
+        await render();
+        const name = assets.THEMES[target.themeId].name;
+        const message = !total ? `${name} 테마에 등록된 행동 그림이 없습니다. 먼저 ZIP이나 파일을 추가해 주세요.`
+          : !candidates.length ? `${name} 테마는 단계별로 1개만 있어 바꿀 다른 그림이 없습니다. (2개 이상 등록 시 랜덤 변경)`
+            : !visible.length ? "후보가 있는 단계에 섹션 6 고정 그림이 설정되어 있습니다. 랜덤 그림을 표시하려면 해당 단계의 고정 그림을 초기화해 주세요."
+              : `${name} 테마 그림을 새로 뽑았습니다.`;
+        note(`${message} (모음 ${total}개 · 변경 가능 ${visible.length}단계)`, "media-pool-status");
+      }
+    });
+  });
+  for (const button of fields.querySelectorAll("[data-preview-sound]")) listen(button, "click", () => {
+    const target = capture();
+    enqueue(() => {
+      const settings = getRoutineEditorSettings(getDocument(), target.routineId);
+      const run = getDocument().days?.[target.dateKey]?.[target.routineId];
+      return onPreviewSound(button.dataset.previewSound, { ...target, settings, feedback: settings.feedback,
+        doneCount: Object.values(run?.steps || {}).filter((value) => value === "done").length });
+    });
+  });
+  listen(byId("btn-retry-mirror"), "click", () => enqueue(async () => { await onRetryMirror(); await render(); }));
+  const discardAndClose = async () => { await pending; await onClose(); saveError = null; };
+  const saveAndClose = async () => {
+    if (confirming) return;
+    confirming = true;
+    const target = capture();
+    try {
+      let saved;
+      do {
+        await Promise.all([...fileReads]);
+        const queued = pending;
+        saved = await queued;
+        if (queued === pending && !fileReads.size) break;
+      } while (!destroyed);
+      if (!saved || saveError || destroyed) return;
+      const current = getEditorContext();
+      if (current.routineId !== target.routineId || current.dateKey !== target.dateKey) return;
+      if (await saveForm(target) && !saveError) await onClose();
+    } finally { confirming = false; }
+  };
+  listen(byId("btn-close-dialog"), "click", discardAndClose);
+  listen(byId("btn-save-close"), "click", saveAndClose);
+  listen(dialog, "cancel", (event) => { event.preventDefault(); discardAndClose(); });
+  listen(dialog, "close", () => { generation += 1; releaseUrls(); });
+  listen(byId("btn-open-routine"), "click", () => {
+    const target = { ...capture(), dateKey: seoulDateKey(now()) };
+    enqueue(async () => {
+      if (saveError && !(saveError.commandType === "selectRoutine" && activeErrorVersion === errorVersion)) throw saveError;
+      await send(target, "selectRoutine", {});
+      await onClose({ selectedRoutineId: target.routineId, context: { routineId: target.routineId, dateKey: target.dateKey } });
+    });
+  });
+
+  return {
+    open: async () => {
+      await selectTab(getContext().routineId);
+      if (!dialog.open) dialog.showModal();
+      tabs.find((tab) => tab.dataset.editorRoutine === editorRoutineId)?.focus();
+    },
+    render, selectTab, getEditorContext,
+    whenIdle: () => pending,
+    destroy: () => { destroyed = true; generation += 1; releaseUrls(); listeners.splice(0).forEach((remove) => remove()); },
+  };
+}

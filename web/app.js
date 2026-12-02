@@ -1,27 +1,18 @@
-import { DAYCARE_SVG, FIXED_LOCATION, STEP_ILLUSTRATIONS, STEP_META, THEMES } from "./assets.js?release=v19";
-import { createStampAudio } from "./stamp-audio.js?release=v19";
-import {
-  buildMediaRecordId,
-  buildStepMediaSelection,
-  classifyMediaPath,
-  clearMediaBySlot,
-  clearMediaByTheme,
-  createEmptyMediaBuckets,
-  extractDisplayName,
-  getImageMimeType,
-  loadMediaPoolByTheme,
-  normalizeRelPath,
-  parseZipEntries,
-  putMediaItems,
-  STEP_IDS,
-} from "./media_store.js?release=v19";
+import { DAYCARE_SVG, FIXED_LOCATION, STEP_ILLUSTRATIONS, STEP_META, THEMES } from "./assets.js?release=v26";
+import { createStampAudio } from "./stamp-audio.js?release=v26";
+import { getImageMimeType } from "./media_store.js?release=v26";
+import { getRoutine } from "./routines.js?release=v26";
+import { getRoutineSettings, getRunView, migrateLegacyV1, seoulDateKey, validateStateV2 } from "./routine_state.js?release=v26";
+import { bootstrapDashboard, commitCommand, readState, readMirrorMeta, writeMirrorMeta, restoreInitialState, subscribeToState } from "./routine_store.js?release=v26";
+import { loadRoutineMedia, selectRoutineMedia } from "./routine_media.js?release=v26";
+import { createRoutineSettings } from "./routine_settings.js?release=v26";
+import { createLocalStateSync } from "./local_state_sync.js?release=v26";
+import * as afterSchool from "./after_school_view.js?release=v26";
+import * as routineWeather from "./routine_weather.js?release=v26";
 
 export const UNDO_HOLD_MS = 1500;
 export const PARENT_HOLD_MS = 3000;
 
-const STORAGE_KEY = "family_dashboard_state_v1";
-const FEEDBACK_KEY = "family_dashboard_stamp_feedback_v1";
-const CELEBRATION_DAY_KEY = "family_dashboard_stamp_celebration_day";
 const STAMP_SETTLE_MS = 320;
 const WEATHER_CACHE_KEY = "family_dashboard_weather_cache_v2";
 const SEOUL_WEATHER_DATE = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul", dateStyle: "short" });
@@ -33,21 +24,9 @@ const SEOUL_LONG_DATE = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul
   month: "long", day: "numeric", weekday: "long" });
 const SEOUL_SHORT_DATE = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", month: "numeric",
   day: "numeric", weekday: "short" });
-const MAX_INLINE_ANIMATED_BYTES = 900_000;
 const DEFAULT_CHILD_NAME = "친구야";
-const CUSTOM_SLOTS = [
-  { key: "mascot_babyshark", label: "🦈 아기상어 마스코트 (전용)" },
-  { key: "mascot_pororo", label: "🐧 뽀로로 마스코트 (전용)" },
-  { key: "mascot", label: "⭐ 공통 마스코트 (미설정 시 기본)" },
-  { key: "stamp_babyshark", label: "🦈 아기상어 도장 (전용)" },
-  { key: "stamp_pororo", label: "🐧 뽀로로 도장 (전용)" },
-  { key: "stamp", label: "⭐ 공통 도장 (미설정 시 기본)" },
-  { key: "step1", label: "① 아침 먹기" },
-  { key: "step2", label: "② 세수·양치" },
-  { key: "step3", label: "③ 옷 입기" },
-  { key: "step4", label: "④ 가방 챙기기" },
-];
-
+const MASCOT_SLOTS = ["mascot", ...Object.keys(THEMES).map((themeId) => `mascot_${themeId}`)];
+const isStoredSvg = (url) => typeof url === "string" && /^data:image\/svg\+xml[;,]/i.test(url);
 export function resolveThemeMascotUrl(state, themeId = state?.theme) {
   const custom = state?.customImages || {};
   return custom[`mascot_${themeId}`] || custom.mascot || null;
@@ -55,7 +34,9 @@ export function resolveThemeMascotUrl(state, themeId = state?.theme) {
 
 export function resolveThemeStampUrl(state, themeId = state?.theme) {
   const custom = state?.customImages || {};
-  return custom[`stamp_${themeId}`] || custom.stamp || null;
+  const themeStamp = custom[`stamp_${themeId}`];
+  if (THEMES[themeId]?.preferThemeMedia && custom[`mascot_${themeId}`]) return themeStamp || null;
+  return themeStamp || custom.stamp || null;
 }
 
 export function formatDateISO(date = new Date()) {
@@ -81,9 +62,13 @@ export function createDefaultState(todayStr = formatDateISO()) {
       mascot: null,
       mascot_babyshark: null,
       mascot_pororo: null,
+      mascot_tayo: null,
+      mascot_numberblocks: null,
       stamp: null,
       stamp_babyshark: null,
       stamp_pororo: null,
+      stamp_tayo: null,
+      stamp_numberblocks: null,
       step1: null,
       step2: null,
       step3: null,
@@ -100,7 +85,10 @@ export function normalizeDailyState(rawState, todayStr = formatDateISO()) {
     location: { ...FIXED_LOCATION },
     customImages: { ...base.customImages, ...(rawState?.customImages || {}) },
   };
-  if (state.theme !== "babyshark" && state.theme !== "pororo") {
+  for (const key of MASCOT_SLOTS) {
+    if (isStoredSvg(state.customImages[key])) state.customImages[key] = null;
+  }
+  if (typeof state.theme !== "string" || !Object.hasOwn(THEMES, state.theme)) {
     state.theme = "babyshark";
   }
   const childName = typeof state.childName === "string" ? state.childName.trim().slice(0, 20) : "";
@@ -275,7 +263,36 @@ function formatKoreanTimeLabel(hhmm) {
 }
 
 /* ---------- Browser App Controller ---------- */
-function setMediaSlot(container, customUrl, fallbackSvg, altText) {
+function isAnimatedImage(url, mimeType) {
+  return /^image\/(?:gif|webp)$/i.test(mimeType || "") || /^data:image\/(?:gif|webp)[;,]/i.test(url || "");
+}
+
+async function createActionPoster(url, blob) {
+  let image;
+  try {
+    if (blob && typeof createImageBitmap === "function") {
+      image = await createImageBitmap(blob);
+    } else {
+      image = new Image();
+      image.src = url;
+      await image.decode();
+    }
+    const width = image.naturalWidth ?? image.width;
+    const height = image.naturalHeight ?? image.height;
+    const scale = Math.min(1, 512 / Math.max(width, height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/png");
+  } catch {
+    return null;
+  } finally {
+    image?.close?.();
+  }
+}
+
+function setMediaSlot(container, customUrl, fallbackSvg, altText, fallbackUrl = null) {
   container.replaceChildren();
   if (customUrl) {
     const img = document.createElement("img");
@@ -284,9 +301,7 @@ function setMediaSlot(container, customUrl, fallbackSvg, altText) {
     img.addEventListener(
       "error",
       () => {
-        const tpl = document.createElement("template");
-        tpl.innerHTML = fallbackSvg.trim();
-        container.replaceChildren(tpl.content);
+        if (img.parentNode === container) setMediaSlot(container, fallbackUrl, fallbackSvg, altText);
       },
       { once: true }
     );
@@ -329,14 +344,6 @@ function setStampSlot(container, customStampUrl, themeMascotUrl, theme) {
   setMediaSlot(container, null, theme.stampSvg, theme.stampTitle);
 }
 
-function readFileAsDataUrl(file, errorMessage) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error(errorMessage));
-    reader.readAsDataURL(file);
-  });
-}
 
 export function resolveUploadedImageMime(file) {
   return String(file?.type || getImageMimeType(file?.name) || "").toLowerCase();
@@ -433,69 +440,56 @@ function setupClockExpansion(face) {
   });
 }
 
-async function resizeUploadedImage(file) {
-  const mime = resolveUploadedImageMime(file);
-  if (mime === "image/svg+xml") {
-    return await readFileAsDataUrl(file, "SVG 파일을 읽을 수 없습니다.");
-  }
-  if (mime === "image/gif" || mime === "image/webp") {
-    if (file.size > MAX_INLINE_ANIMATED_BYTES) {
-      throw new Error(
-        "900KB 초과 GIF·WebP 파일은 위 '5. 테마별 행동 랜덤 풀'에 추가해 주세요."
-      );
-    }
-    return await readFileAsDataUrl(file, "애니메이션 이미지 파일을 읽을 수 없습니다.");
-  }
-  const dataUrl = await readFileAsDataUrl(file, "이미지 파일을 읽을 수 없습니다.");
 
-  const img = await new Promise((resolve, reject) => {
-    const el = new Image();
-    el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error("이미지 디코딩에 실패했습니다."));
-    el.src = dataUrl;
-  });
-
-  const maxDim = 512;
-  if (mime === "image/png" && Math.max(img.width, img.height) <= maxDim && file.size <= MAX_INLINE_ANIMATED_BYTES) {
-    return dataUrl;
+async function initDashboardApp() {
+  const now = new Date();
+  const dateKey = seoulDateKey(now);
+  const defaults = createDefaultState(dateKey);
+  let bootError;
+  let initial;
+  try {
+    initial = await bootstrapDashboard(now, { legacyDefaults: createDefaultState });
+  } catch (error) {
+    bootError = error;
+    initial = { document: migrateLegacyV1(null, null, null, dateKey, defaults),
+      context: { dateKey, routineId: "morning" }, recovery: [] };
   }
-  const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-  const w = Math.max(1, Math.round(img.width * scale));
-  const h = Math.max(1, Math.round(img.height * scale));
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d");
-  ctx.drawImage(img, 0, 0, w, h);
-  const outType = mime === "image/png" || mime === "image/webp" ? "image/png" : "image/jpeg";
-  return canvas.toDataURL(outType, 0.86);
-}
-
-function initDashboardApp() {
-  const DAYS_KO = ["일", "월", "화", "수", "목", "금", "토"];
-  let state = loadLocalState();
-  const feedback = loadFeedbackSettings();
+  let board = initial.document;
+  let context = initial.context;
+  let routine, run, view, state, feedback;
   const systemMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const stampAudio = createStampAudio();
   let stampInputReadyAt = 0;
-  let celebratedOn = "";
+  let childWritePending = false;
   let previousProgress = "";
   let wakeLockSentinel = null;
-  let serverSyncAvailable = false;
-  let mediaPoolCache = {
-    babyshark: createEmptyMediaBuckets(),
-    pororo: createEmptyMediaBuckets(),
-  };
-  let activeStepMedia = {
-    theme: state.theme,
-    dateStr: formatDateISO(),
-    byStep: { step1: null, step2: null, step3: null, step4: null },
-  };
+  let activeStepMedia = { key: "", byStep: {} };
+  let mediaTicket = 0;
+  let mediaKey = "";
+  const actionPosters = new Map();
   let pendingRevokeUrls = [];
   let weatherData = loadCachedWeather();
   let airData = null;
   let weatherPending;
   let weatherDay;
+  let lastWeatherFresh;
+  let editor;
+  let mirror;
+  let inputEpoch = 0;
+  let cancelHold;
+  let boardError = "";
+  let errorStepId = null;
+
+  function readRun() {
+    routine = getRoutine(context.routineId);
+    run = board.days[context.dateKey][context.routineId];
+    view = getRunView(board, context);
+    const settings = getRoutineSettings(board, context.routineId);
+    state = { ...settings, location: board.preferences.location, schoolLabel: board.preferences.schoolLabel,
+      prepStartTime: board.preferences.prepStartTime, departureTime: board.preferences.departureTime };
+    feedback = settings.feedback;
+  }
+  readRun();
 
   const els = {
     html: document.documentElement,
@@ -535,23 +529,7 @@ function initDashboardApp() {
     parentDialog: document.getElementById("parent-dialog"),
     btnCloseDialog: document.getElementById("btn-close-dialog"),
     btnSaveClose: document.getElementById("btn-save-close"),
-    btnParentUndo: document.getElementById("btn-parent-undo"),
-    btnParentReset: document.getElementById("btn-parent-reset"),
-    inputChildName: document.getElementById("input-child-name"),
-    inputSchoolLabel: document.getElementById("input-school-label"),
-    inputPrepStart: document.getElementById("input-prep-start"),
-    inputDepartureTime: document.getElementById("input-departure-time"),
-    chkSound: document.getElementById("chk-sound"),
-    chkFinalJingle: document.getElementById("chk-final-jingle"),
-    chkReduceMotion: document.getElementById("chk-reduce-motion"),
     btnFullscreen: document.getElementById("btn-fullscreen"),
-    mediaPoolThemeLabel: document.getElementById("media-pool-theme-label"),
-    inputBatchMedia: document.getElementById("input-batch-media"),
-    btnRerollMedia: document.getElementById("btn-reroll-media"),
-    btnClearThemeMedia: document.getElementById("btn-clear-theme-media"),
-    mediaPoolStatus: document.getElementById("media-pool-status"),
-    mediaPoolGrid: document.getElementById("media-pool-grid"),
-    customImageGrid: document.getElementById("custom-image-grid"),
     saveStatusNote: document.getElementById("save-status-note"),
   };
 
@@ -574,58 +552,126 @@ function initDashboardApp() {
     revokeUrls(toRevoke);
   }
 
-  function rollStepMediaSelection(_reason) {
-    const staleUrls = [];
-    STEP_IDS.forEach((stepId) => {
-      const prevUrl = activeStepMedia.byStep?.[stepId]?.url;
-      if (prevUrl) staleUrls.push(prevUrl);
-    });
-    if (staleUrls.length > 0) {
-      pendingRevokeUrls.push(...staleUrls);
-    }
+  const identity = () => [context.dateKey, context.routineId, state.theme].join("/");
+  const sameContext = (left, right) => left.dateKey === right.dateKey && left.routineId === right.routineId;
 
-    const themePool = mediaPoolCache[state.theme] || createEmptyMediaBuckets();
-    const picked = buildStepMediaSelection(themePool, Math.random, activeStepMedia.byStep);
-    const nextByStep = {};
-    STEP_IDS.forEach((stepId) => {
-      const rec = picked[stepId];
-      if (rec?.blob && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
-        nextByStep[stepId] = {
-          id: rec.id,
-          displayName: rec.displayName,
-          mimeType: rec.mimeType,
-          url: URL.createObjectURL(rec.blob),
-        };
-      } else {
-        nextByStep[stepId] = null;
+  function invalidateInput() {
+    inputEpoch++;
+    cancelHold?.();
+    cancelHold = null;
+  }
+
+  function showFailure(error, stepId) {
+    if (error?.code === "INVALID_STORED_STATE") {
+      boardError = "저장된 기록을 확인해야 해요. 부모 설정에서 확인해 주세요.";
+    } else if (error?.code === "REVISION_CONFLICT") {
+      boardError = "진행을 새로 불러왔어요. 다시 눌러 주세요.";
+    } else {
+      boardError = "저장하지 못했어요. 한 번 더 눌러 주세요.";
+    }
+    errorStepId = stepId || view.activeStepId || view.lastDoneStepId;
+    if (els.saveStatusNote) els.saveStatusNote.textContent = boardError;
+    const target = els.cardsGrid.querySelector('[data-step-id="' + errorStepId + '"]');
+    if (target) {
+      let note = target.querySelector(".routine-save-error");
+      if (!note) {
+        note = document.createElement("p");
+        note.className = "routine-save-error";
+        note.setAttribute("role", "alert");
+        target.appendChild(note);
       }
-    });
-
-    activeStepMedia = {
-      theme: state.theme,
-      dateStr: formatDateISO(),
-      byStep: nextByStep,
-    };
+      note.textContent = boardError;
+    }
   }
 
-  function loadLocalState() {
-    const today = formatDateISO();
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) return normalizeDailyState(JSON.parse(raw), today);
-    } catch {
-      // Ignore corrupt localStorage
+  function adoptDocument(doc, next = context) {
+    if (doc.revision < board.revision) return;
+    const changedContext = !sameContext(context, next);
+    if (changedContext || doc.revision !== board.revision) invalidateInput();
+    if (changedContext) {
+      stampAudio.stop();
+      stampInputReadyAt = 0;
     }
-    return createDefaultState(today);
+    board = doc;
+    context = next;
+    const wasAudible = state.soundEnabled;
+    const hadJingle = feedback.finalJingle;
+    readRun();
+    if (wasAudible && !state.soundEnabled || hadJingle && !feedback.finalJingle) stampAudio.stop();
+    applyFeedbackMotion();
+    renderAll();
   }
 
-  function loadFeedbackSettings() {
+  async function commit(command) {
     try {
-      const saved = JSON.parse(localStorage.getItem(FEEDBACK_KEY));
-      return { finalJingle: saved?.finalJingle !== false, reduceMotion: saved?.reduceMotion === true };
-    } catch {
-      return { finalJingle: true, reduceMotion: false };
+      if (bootError) throw bootError;
+      const result = await commitCommand(command);
+      boardError = "";
+      errorStepId = null;
+      if (["selectRoutine", "resetRoutine", "undo", "setCoatSkipped"].includes(command.type)) stampAudio.stop();
+      adoptDocument(result.document, command.type === "selectRoutine" ? command.context : context);
+      void mirror?.mirrorLatest(result.document);
+      return result;
+    } catch (error) {
+      if (error?.code === "REVISION_CONFLICT") {
+        const latest = await readState();
+        if (latest) adoptDocument(latest);
+      }
+      showFailure(error, command.payload?.stepId || command.payload?.expectedStepId);
+      throw error;
     }
+  }
+
+  async function updateMedia({ reroll = false } = {}) {
+    const key = identity();
+    const scope = { routineId: context.routineId, themeId: state.theme };
+    const ticket = ++mediaTicket;
+    mediaKey = key;
+    const pool = await loadRoutineMedia(scope);
+    if (ticket !== mediaTicket || key !== identity()) return;
+    const previous = run.mediaSelectionByTheme[scope.themeId] || {};
+    let selectionCommitted = false;
+    const displayed = activeStepMedia.key === key ? Object.fromEntries(
+      Object.entries(activeStepMedia.byStep).map(([id, record]) => [id, record.id]),
+    ) : {};
+    const exclusions = scope.routineId === "morning" ? displayed : (reroll ? previous : {});
+    const choices = selectRoutineMedia({ ...scope, pool, previous: exclusions });
+    for (const { id } of routine.steps) {
+      if (scope.routineId === "after_school" && !reroll && pool[id]?.some((item) => item.id === previous[id])) {
+        choices[id] = previous[id];
+      }
+    }
+    if (scope.routineId === "after_school" && routine.steps.some(({ id }) => (previous[id] ?? null) !== choices[id])) {
+      const command = { context: { ...context }, expectedRevision: board.revision, type: "setMediaSelection",
+        payload: { themeId: scope.themeId, selection: choices } };
+      try {
+        const result = await commitCommand(command);
+        if (ticket !== mediaTicket || key !== identity()) return;
+        if (result.document.revision >= board.revision) {
+          board = result.document;
+          readRun();
+          selectionCommitted = true;
+        }
+        void mirror?.mirrorLatest(result.document);
+      } catch (error) {
+        if (error.code === "REVISION_CONFLICT") {
+          const latest = await readState();
+          if (ticket === mediaTicket && latest && key === identity()) adoptDocument(latest);
+        } else showFailure(error);
+        return;
+      }
+    }
+    if (ticket !== mediaTicket || key !== identity()) return;
+    const byStep = {};
+    for (const { id } of routine.steps) {
+      const record = pool[id]?.find((item) => item.id === choices[id]);
+      if (record?.blob) byStep[id] = { ...record, url: URL.createObjectURL(record.blob) };
+    }
+    const hadMedia = Object.keys(activeStepMedia.byStep).length > 0;
+    pendingRevokeUrls.push(...Object.values(activeStepMedia.byStep).map((item) => item.url));
+    activeStepMedia = { key, byStep };
+    if (selectionCommitted || hadMedia || Object.keys(byStep).length) renderCards();
+    revokePendingUrls();
   }
 
   function applyFeedbackMotion() {
@@ -634,21 +680,7 @@ function initDashboardApp() {
 
   function visibleImage(url, mimeType) {
     if (!els.html.hasAttribute("data-reduced-motion")) return url;
-    return /^image\/(?:gif|webp)$/i.test(mimeType || "") || /^data:image\/(?:gif|webp)[;,]/i.test(url || "")
-      ? null
-      : url;
-  }
-
-  function claimDailyCelebration(day) {
-    if (celebratedOn === day) return false;
-    celebratedOn = day;
-    try {
-      if (localStorage.getItem(CELEBRATION_DAY_KEY) === day) return false;
-      localStorage.setItem(CELEBRATION_DAY_KEY, day);
-    } catch {
-      // The in-memory date still prevents replay during this session.
-    }
-    return true;
+    return isAnimatedImage(url, mimeType) ? null : url;
   }
 
   function loadCachedWeather() {
@@ -666,164 +698,107 @@ function initDashboardApp() {
     return null;
   }
 
-  function persistState(nextState) {
-    state = normalizeDailyState(nextState, formatDateISO());
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      if (els.saveStatusNote) {
-        els.saveStatusNote.textContent = "저장 공간이 부족해 사진 크기를 줄여 주세요.";
+  function attachHoldBehavior(button, duration, progress, onComplete) {
+    let hold = null;
+    let timer = 0;
+    let frame = 0;
+    function reset() {
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      if (cancelHold === reset) cancelHold = null;
+      hold = null;
+      button.classList.remove("is-holding");
+      progress(0);
+    }
+    function start(kind, id) {
+      if (hold || document.hidden) return;
+      invalidateInput();
+      const startTime = performance.now();
+      hold = { kind, id, epoch: inputEpoch };
+      cancelHold = reset;
+      stampAudio.unlock();
+      button.classList.add("is-holding");
+      function tick() {
+        if (!hold) return;
+        progress(Math.min(1, (performance.now() - startTime) / duration));
+        frame = requestAnimationFrame(tick);
       }
-    }
-    if (serverSyncAvailable) {
-      fetch("./api/state", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(state),
-      }).catch(() => {});
-    }
-  }
-
-  function isLocalServerHost() {
-    const h = window.location.hostname;
-    return h === "localhost" || h === "127.0.0.1" || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h);
-  }
-
-  async function syncFromServerIfEmpty() {
-    if (!isLocalServerHost()) return;
-    try {
-      const healthRes = await fetch("./api/health");
-      if (!healthRes.ok) return;
-      serverSyncAvailable = true;
-      if (localStorage.getItem(STORAGE_KEY)) return;
-      const stateRes = await fetch("./api/state");
-      if (!stateRes.ok) return;
-      const serverState = await stateRes.json();
-      if (localStorage.getItem(STORAGE_KEY)) return;
-      state = normalizeDailyState(serverState, formatDateISO());
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      if (state.theme !== activeStepMedia.theme) {
-        rollStepMediaSelection("server-sync");
-      }
-      renderAll();
-    } catch {
-      // Standalone static hosting mode
-    }
-  }
-
-  function attachHoldBehavior(buttonEl, holdMs, onProgress, onComplete) {
-    let rafId = 0;
-    let startAt = 0;
-    let activePointerId = null;
-
-    const reset = () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      rafId = 0;
-      activePointerId = null;
-      buttonEl.classList.remove("is-holding");
-      onProgress(0);
-    };
-
-    const tick = (now) => {
-      if (activePointerId === null) return;
-      const elapsed = now - startAt;
-      const ratio = Math.min(1, elapsed / holdMs);
-      onProgress(ratio);
-      if (ratio >= 1) {
+      tick();
+      timer = setTimeout(() => {
+        const valid = hold?.epoch === inputEpoch && button.isConnected && !document.hidden;
         reset();
-        onComplete();
-        return;
-      }
-      rafId = requestAnimationFrame(tick);
-    };
-
-    buttonEl.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0 && e.pointerType === "mouse") return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (activePointerId !== null || (e.isTrusted && !e.isPrimary)) return;
-      activePointerId = e.pointerId;
-      startAt = performance.now();
-      buttonEl.classList.add("is-holding");
-      try {
-        buttonEl.setPointerCapture(e.pointerId);
-      } catch {
-        // Ignore on synthetic events
-      }
-      rafId = requestAnimationFrame(tick);
-    });
-
-    buttonEl.addEventListener("pointermove", (e) => {
-      if (activePointerId !== e.pointerId) return;
-      const rect = buttonEl.getBoundingClientRect();
-      const inside =
-        e.clientX >= rect.left - 16 &&
-        e.clientX <= rect.right + 16 &&
-        e.clientY >= rect.top - 16 &&
-        e.clientY <= rect.bottom + 16;
-      if (!inside) reset();
-    });
-
-    const resetFromActivePointer = (e) => {
-      if (e.pointerId === activePointerId) reset();
-    };
-    buttonEl.addEventListener("pointerup", resetFromActivePointer);
-    buttonEl.addEventListener("pointercancel", resetFromActivePointer);
-  }
-
-  function handleStepStamp(stepIndex) {
-    const now = performance.now();
-    const today = formatDateISO();
-    if (state.lastStampedDate !== today) {
-      renderAll();
-      return;
+        if (valid) onComplete();
+      }, duration);
     }
-    if (now < stampInputReadyAt || getActiveStepIndex(state.stepsCompleted) !== stepIndex) return;
-
-    const next = applyStamp(state, stepIndex, today);
-    const nextIndex = getActiveStepIndex(next.stepsCompleted);
-    const celebrate = nextIndex === -1 && claimDailyCelebration(today);
-    stampInputReadyAt = now + STAMP_SETTLE_MS;
-    persistState(next);
-    renderAll();
-
-    const stampedCard = els.cardsGrid.children[stepIndex];
-    stampedCard.classList.add("just-stamped");
-    if (celebrate) stampedCard.classList.add("final-celebration");
-    if (nextIndex !== -1) els.cardsGrid.children[nextIndex].classList.add("next-step-cue");
-    if (state.soundEnabled) stampAudio.stamp(celebrate && feedback.finalJingle);
+    button.addEventListener("pointerdown", (event) => {
+      if (hold || event.button !== 0 || (event.isTrusted && !event.isPrimary)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      start("pointer", event.pointerId);
+      try { button.setPointerCapture(event.pointerId); } catch { /* Synthetic pointer. */ }
+    });
+    button.addEventListener("pointermove", (event) => {
+      if (hold?.kind !== "pointer" || event.pointerId !== hold.id) return;
+      const rect = button.getBoundingClientRect();
+      if (event.clientX < rect.left || event.clientX > rect.right ||
+          event.clientY < rect.top || event.clientY > rect.bottom) reset();
+    });
+    for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) {
+      button.addEventListener(name, (event) => { if (event.pointerId === hold?.id) reset(); });
+    }
+    button.addEventListener("keydown", (event) => {
+      if (event.key !== " " && event.key !== "Enter") return;
+      event.preventDefault();
+      if (!event.repeat) start("keyboard", event.key);
+    });
+    button.addEventListener("keyup", (event) => {
+      if (event.key === " " || event.key === "Enter") event.preventDefault();
+      if (hold?.kind === "keyboard" && event.key === hold.id) reset();
+    });
+    button.addEventListener("blur", () => { if (hold?.kind === "keyboard") reset(); });
+    button.addEventListener("contextmenu", (event) => event.preventDefault());
   }
 
-  function handleUndoLast(expectedIndex = getLastCompletedIndex(state.stepsCompleted)) {
-    const prevLast = getLastCompletedIndex(state.stepsCompleted);
-    if (prevLast < 0 || prevLast !== expectedIndex) return;
-    stampAudio.stop();
-    stampInputReadyAt = performance.now() + STAMP_SETTLE_MS;
-    persistState(undoLastStamp(state));
-    renderAll();
-    els.cardsGrid.children[prevLast].classList.add("just-unstamped");
-    if (state.soundEnabled) stampAudio.undo();
+  async function childCommand(type, stepId, renderRevision) {
+    if (childWritePending || renderRevision !== board.revision || document.querySelector("dialog[open]")) return;
+    if (type === "complete" && (performance.now() < stampInputReadyAt || view.activeStepId !== stepId)) return;
+    if (type === "undo" && view.lastDoneStepId !== stepId) return;
+    stampAudio.unlock();
+    const target = { ...context };
+    const keyboard = els.cardsGrid.contains(document.activeElement)
+      && document.activeElement.matches(":focus-visible");
+    childWritePending = true;
+    try {
+      const result = await commit({ context: target, expectedRevision: renderRevision, type,
+        payload: type === "complete" ? { stepId } : { expectedStepId: stepId } });
+      stampInputReadyAt = performance.now() + STAMP_SETTLE_MS;
+      if (!sameContext(context, target) || board.revision !== result.document.revision || document.hidden || els.parentDialog.open) return;
+      const cardFor = (id) => els.cardsGrid.querySelector('[data-step-id="' + id + '"]');
+      const effects = result.effects;
+      if (type === "undo") {
+        cardFor(stepId)?.classList.add("just-unstamped");
+        if (state.soundEnabled) stampAudio.undo();
+      } else {
+        cardFor(stepId)?.classList.add("just-stamped");
+        afterSchool.applyCompletionFeedback(effects);
+        if (view.activeStepId) cardFor(view.activeStepId)?.classList.add("next-step-cue");
+        if (state.soundEnabled) stampAudio.stamp({ completionCount: feedback.finalJingle ? effects.completionStepIds.length : 0, finale: feedback.finalJingle && effects.playFinale });
+      }
+      if (keyboard) (cardFor(view.activeStepId || view.lastDoneStepId)?.querySelector("button"))?.focus();
+    } catch { /* commit displays the failure on the unchanged run. */ }
+    finally { childWritePending = false; }
   }
 
   function renderClockAndCountdown() {
     const now = new Date();
-    const todayStr = formatDateISO(now);
-    if (state.lastStampedDate !== todayStr) {
-      stampAudio.stop();
-      stampInputReadyAt = 0;
-      persistState(normalizeDailyState(state, todayStr));
-      rollStepMediaSelection("date-change");
-      renderProgress();
-      renderCards();
-
-    }
-
     const seoulDay = SEOUL_WEATHER_DATE.format(now);
-    if (weatherDay !== seoulDay) {
-      const changed = weatherDay !== undefined;
+    const fresh = timely(weatherData?.fetchedAt, now.getTime(), WEATHER_CACHE_MAX_MS);
+    if (weatherDay !== seoulDay || fresh !== lastWeatherFresh) {
+      const changed = weatherDay !== undefined && weatherDay !== seoulDay;
       weatherDay = seoulDay;
+      lastWeatherFresh = fresh;
       renderWeather();
-      if (changed) refreshWeather();
+      if (changed) { invalidateInput(); stampAudio.stop(); afterSchool.clearCompletionFeedback(); refreshWeather(); }
     }
 
     els.datePill.dateTime = seoulDay;
@@ -864,6 +839,7 @@ function initDashboardApp() {
 
   function renderWeather() {
     const now = Date.now();
+    tomorrowController.refresh();
     const available = timely(weatherData?.fetchedAt, now, WEATHER_CACHE_MAX_MS) ? weatherData : null;
     const date = SEOUL_WEATHER_DATE.format(now);
     const today = available?.date === date ? available : null;
@@ -906,10 +882,16 @@ function initDashboardApp() {
     }
   }
 
+  function renderClockArtwork() {
+    const theme = THEMES[state.theme];
+    const customUrl = visibleImage(state.customImages?.[`mascot_${state.theme}`]);
+    setMediaSlot(els.headerMascot, customUrl || theme.defaultMascotUrl, theme.mascotSvg, theme.name);
+  }
+
   function renderProgress() {
     const theme = THEMES[state.theme];
-    const doneCount = state.stepsCompleted.filter(Boolean).length;
-    const activeIdx = getActiveStepIndex(state.stepsCompleted);
+    const doneCount = view.doneCount;
+    const activeIdx = routine.steps.findIndex(({ id }) => id === view.activeStepId);
     const pct = Math.max(8, Math.round((doneCount / 4) * 100));
 
     els.progressFill.style.inlineSize = `${pct}%`;
@@ -917,7 +899,6 @@ function initDashboardApp() {
     els.progressCountPill.textContent = `진행률 ${doneCount} / 4 완료`;
 
     if (activeIdx === -1) {
-      claimDailyCelebration(state.lastStampedDate);
       els.cheerBubble.textContent = "🏫 준비 끝! 이제 출발해요!";
     } else {
       const step = STEP_META[activeIdx];
@@ -925,10 +906,9 @@ function initDashboardApp() {
     }
 
     const mascotUrl = visibleImage(resolveThemeMascotUrl(state));
-    const clockMascotUrl = visibleImage(state.customImages?.[`mascot_${state.theme}`]);
-    setMediaSlot(els.headerMascot, clockMascotUrl, theme.mascotSvg, theme.name);
-    setMediaSlot(els.trackMascot, mascotUrl, theme.mascotSvg, theme.name);
-    const progress = `${state.theme}:${state.lastStampedDate}:${doneCount}`;
+    renderClockArtwork();
+    setMediaSlot(els.trackMascot, mascotUrl || theme.defaultMascotUrl, theme.mascotSvg, theme.name);
+    const progress = `${state.theme}:${context.dateKey}:${doneCount}`;
     if (progress !== previousProgress && state.theme === "babyshark" && activeIdx !== -1) {
       els.trackMascot.firstElementChild?.classList.add("swim-forward");
     }
@@ -938,21 +918,33 @@ function initDashboardApp() {
 
   function renderCards() {
     const theme = THEMES[state.theme];
-    const activeIdx = getActiveStepIndex(state.stepsCompleted);
-    const lastDoneIdx = getLastCompletedIndex(state.stepsCompleted);
+    const renderRevision = board.revision;
+    const after = context.routineId === "after_school";
+    const previousPosters = new Map(actionPosters);
+    actionPosters.clear();
     els.cardsGrid.replaceChildren();
 
-    STEP_META.forEach((step, idx) => {
-      const isDone = Boolean(state.stepsCompleted[idx]);
-      const isActive = idx === activeIdx;
-      const isLastDone = idx === lastDoneIdx;
+    function poster(url, mimeType, blob) {
+      if (!isAnimatedImage(url, mimeType)) return url;
+      const pending = actionPosters.get(url) ?? previousPosters.get(url) ?? createActionPoster(url, blob);
+      actionPosters.set(url, pending);
+      return pending;
+    }
 
+    routine.steps.forEach((step) => {
+      const status = run.steps[step.id];
+      const isDone = status === "done";
+      const skipped = status === "skipped";
+      const isActive = step.id === view.activeStepId;
+      const isLastDone = step.id === view.lastDoneStepId;
       const card = document.createElement("article");
       card.className = "step-card";
-      if (isDone) card.classList.add("is-done");
-      else if (isActive) card.classList.add("is-active");
-      else card.classList.add("is-locked");
+      card.dataset.stepId = step.id;
+      card.dataset.stepState = status;
+      card.classList.add(isDone ? "is-done" : skipped ? "is-skipped" : isActive ? "is-active" : "is-locked");
       if (isActive) card.setAttribute("aria-current", "step");
+      const statusText = isDone ? "완료" : skipped ? "오늘은 생략" : isActive ? "지금 할 일" : "순서 기다리는 중";
+      card.setAttribute("aria-label", step.title + ", " + statusText);
 
       const head = document.createElement("div");
       head.className = "step-card-head";
@@ -964,11 +956,13 @@ function initDashboardApp() {
       helper.className = "active-helper";
       const speech = document.createElement("span");
       speech.className = "active-speech";
-      speech.textContent = "지금 할 일";
+      speech.textContent = after
+        ? (isActive ? "지금" : isDone ? "✓ 완료" : skipped ? "— 생략" : "대기")
+        : "지금 할 일";
       const miniMascot = document.createElement("div");
       miniMascot.className = "mini-mascot";
       const mascotUrl = visibleImage(resolveThemeMascotUrl(state));
-      setMediaSlot(miniMascot, mascotUrl, theme.mascotSvg, theme.name);
+      setMediaSlot(miniMascot, mascotUrl || theme.defaultMascotUrl, theme.mascotSvg, theme.name);
       helper.append(speech, miniMascot);
       head.append(badge, helper);
 
@@ -976,10 +970,25 @@ function initDashboardApp() {
       artWrap.className = "step-art-wrap";
       const art = document.createElement("div");
       art.className = "step-art";
-      const pooledMedia = activeStepMedia.byStep[step.id];
-      const stepMediaUrl = visibleImage(state.customImages[step.id]) ||
-        visibleImage(pooledMedia?.url, pooledMedia?.mimeType);
-      setMediaSlot(art, stepMediaUrl, STEP_ILLUSTRATIONS[step.id], step.title);
+      const pooledMedia = activeStepMedia.key === identity() ? activeStepMedia.byStep[step.id] : null;
+      const pooledUrl = pooledMedia?.url;
+      const fixedUrl = after ? board.afterSchoolImagesByTheme?.[state.theme]?.[step.id] || board.afterSchoolImages[step.id]
+        : state.customImages[step.id];
+      const stepMediaUrl = theme.preferThemeMedia ? pooledUrl || fixedUrl : fixedUrl || pooledUrl;
+      const fallbackUrl = stepMediaUrl === pooledUrl ? fixedUrl : pooledUrl;
+      const svg = after ? afterSchool.afterSchoolArt(step.id) : STEP_ILLUSTRATIONS[step.id];
+      const pooled = Boolean(pooledUrl && stepMediaUrl === pooledUrl);
+      const mimeType = pooled ? pooledMedia.mimeType : undefined;
+      const animate = isActive && !els.html.hasAttribute("data-reduced-motion");
+      if (animate || !(isAnimatedImage(stepMediaUrl, mimeType) || isAnimatedImage(fallbackUrl))) {
+        setMediaSlot(art, stepMediaUrl, svg, step.title, fallbackUrl);
+      } else {
+        setMediaSlot(art, null, svg, step.title);
+        Promise.all([poster(stepMediaUrl, mimeType, pooled ? pooledMedia.blob : null), poster(fallbackUrl)])
+          .then(([image, fallback]) => {
+            if (art.isConnected) setMediaSlot(art, image || fallback, svg, step.title, image ? fallback : null);
+          });
+      }
 
       const stampOverlay = document.createElement("div");
       stampOverlay.className = "stamp-overlay";
@@ -1001,20 +1010,21 @@ function initDashboardApp() {
         ctaBtn.type = "button";
         ctaBtn.className = "stamp-cta-btn";
         ctaBtn.textContent = "👆 완료! 도장 찍기";
-        let pressedPointerId = null;
-        ctaBtn.addEventListener("pointerdown", (e) => {
-          if (performance.now() < stampInputReadyAt || (e.isTrusted && !e.isPrimary)) return;
-          pressedPointerId = e.pointerId;
+        let pressed = null;
+        ctaBtn.addEventListener("pointerdown", (event) => {
+          if (event.button !== 0 || event.isTrusted && !event.isPrimary || performance.now() < stampInputReadyAt) return;
+          pressed = { id: event.pointerId, epoch: inputEpoch };
+          stampAudio.unlock();
         });
-        ctaBtn.addEventListener("pointercancel", (e) => {
-          if (e.pointerId === pressedPointerId) pressedPointerId = null;
-        });
-        ctaBtn.addEventListener("click", (e) => {
-          // A completed undo hold can place this button under the released pointer.
-          if (e.pointerType && e.pointerId !== pressedPointerId) return;
-          pressedPointerId = null;
-          e.stopPropagation();
-          handleStepStamp(idx);
+        const cancelPress = (event) => { if (pressed?.id === event.pointerId) pressed = null; };
+        ctaBtn.addEventListener("pointercancel", cancelPress);
+        // Touch releases implicit capture before click; only cancel while the finger is still down.
+        ctaBtn.addEventListener("pointerleave", (event) => { if (event.buttons) cancelPress(event); });
+        ctaBtn.addEventListener("click", (event) => {
+          if (event.pointerType && (event.pointerId !== pressed?.id || pressed.epoch !== inputEpoch)) return;
+          pressed = null;
+          event.stopPropagation();
+          void childCommand("complete", step.id, renderRevision);
         });
         actionSlot.appendChild(ctaBtn);
       } else if (isLastDone) {
@@ -1038,7 +1048,7 @@ function initDashboardApp() {
             label.textContent = ratio > 0.05 ? "취소하는 중... 계속 꾹!" : "↩ 도장 취소 (1.5초 꾹)";
           },
           () => {
-            handleUndoLast(idx);
+            void childCommand("undo", step.id, renderRevision);
           }
         );
         actionSlot.appendChild(undoBtn);
@@ -1050,7 +1060,7 @@ function initDashboardApp() {
       } else {
         const lockCap = document.createElement("span");
         lockCap.className = "locked-caption";
-        lockCap.textContent = "순서 기다리는 중";
+        lockCap.textContent = skipped ? "오늘은 생략" : "순서 기다리는 중";
         actionSlot.appendChild(lockCap);
       }
 
@@ -1060,175 +1070,25 @@ function initDashboardApp() {
     revokePendingUrls();
   }
 
-  function renderParentModalValues() {
-    els.parentDialog.querySelectorAll("[data-theme-choice]").forEach((btn) => {
-      btn.classList.toggle("is-selected", btn.dataset.themeChoice === state.theme);
-    });
-    els.inputChildName.value = state.childName;
-    els.inputSchoolLabel.value = state.schoolLabel;
-    els.inputPrepStart.value = state.prepStartTime;
-    els.inputDepartureTime.value = state.departureTime;
-    els.chkSound.checked = Boolean(state.soundEnabled);
-    els.chkFinalJingle.checked = feedback.finalJingle;
-    els.chkReduceMotion.checked = feedback.reduceMotion;
-
-    const activeThemeMeta = THEMES[state.theme];
-    if (els.mediaPoolThemeLabel) {
-      els.mediaPoolThemeLabel.textContent = `현재 테마: ${activeThemeMeta.badge}`;
-    }
-    if (els.mediaPoolGrid) {
-      const themeBuckets = mediaPoolCache[state.theme] || createEmptyMediaBuckets();
-      els.mediaPoolGrid.replaceChildren();
-      STEP_META.forEach((step) => {
-        const items = themeBuckets[step.id] || [];
-        const activePick = activeStepMedia.byStep?.[step.id];
-
-        const box = document.createElement("div");
-        box.className = "media-pool-card";
-
-        const cardHead = document.createElement("div");
-        cardHead.className = "media-pool-card-head";
-        const title = document.createElement("div");
-        title.className = "image-slot-title";
-        title.textContent = `${step.number}. ${step.title}`;
-        const countBadge = document.createElement("span");
-        countBadge.className = "media-pool-count";
-        countBadge.textContent = `${items.length}개`;
-        cardHead.append(title, countBadge);
-
-        const sample = document.createElement("div");
-        sample.className = "media-pool-sample";
-        if (activePick) {
-          sample.textContent = `오늘 표시: ${activePick.displayName}`;
-        } else if (items.length > 0) {
-          sample.textContent = `등록 예: ${items[0].displayName}`;
-        } else {
-          sample.textContent = "미등록 (기본 내장 그림 사용)";
-        }
-
-        const actions = document.createElement("div");
-        actions.className = "image-slot-actions";
-
-        const addLabel = document.createElement("label");
-        addLabel.className = "upload-file-label";
-        addLabel.textContent = "+ 파일 추가";
-        const addInput = document.createElement("input");
-        addInput.type = "file";
-        addInput.multiple = true;
-        addInput.accept = "image/*";
-        addInput.dataset.poolStep = step.id;
-        addInput.addEventListener("change", async (e) => {
-          const files = Array.from(e.target.files || []);
-          e.target.value = "";
-          if (files.length === 0) return;
-          await handleSlotMediaUpload(step.id, step.title, files);
-        });
-        addLabel.appendChild(addInput);
-
-        const clearBtn = document.createElement("button");
-        clearBtn.type = "button";
-        clearBtn.className = "clear-img-btn";
-        clearBtn.textContent = "비우기";
-        clearBtn.disabled = items.length === 0;
-        clearBtn.dataset.clearPoolStep = step.id;
-        clearBtn.addEventListener("click", async () => {
-          try {
-            await clearMediaBySlot(state.theme, step.id);
-            mediaPoolCache = await loadMediaPoolByTheme();
-            rollStepMediaSelection("clear-slot");
-            renderAll();
-            renderParentModalValues();
-            if (els.mediaPoolStatus) {
-              els.mediaPoolStatus.textContent = `${activeThemeMeta.name} · ${step.title} 풀을 비웠습니다.`;
-            }
-          } catch (err) {
-            if (els.mediaPoolStatus) els.mediaPoolStatus.textContent = err.message;
-          }
-        });
-
-        actions.append(addLabel, clearBtn);
-        box.append(cardHead, sample, actions);
-        els.mediaPoolGrid.appendChild(box);
-      });
-    }
-
-    els.customImageGrid.replaceChildren();
-    CUSTOM_SLOTS.forEach((slot) => {
-      const box = document.createElement("div");
-      box.className = "image-slot-card";
-      box.dataset.customCard = slot.key;
-      const title = document.createElement("div");
-      title.className = "image-slot-title";
-      const hasCustom = Boolean(state.customImages[slot.key]);
-      title.textContent = hasCustom ? `${slot.label} (등록됨)` : `${slot.label} (기본 그림)`;
-
-      const actions = document.createElement("div");
-      actions.className = "image-slot-actions";
-
-      const fileLabel = document.createElement("label");
-      fileLabel.className = "upload-file-label";
-      fileLabel.textContent = "📷 바꾸기";
-      const fileInput = document.createElement("input");
-      fileInput.type = "file";
-      fileInput.accept = "image/*";
-      fileInput.dataset.customSlot = slot.key;
-      fileInput.addEventListener("change", async (e) => {
-        const file = e.target.files?.[0];
-        e.target.value = "";
-        if (!file) return;
-        try {
-          const resized = await resizeUploadedImage(file);
-          persistState({
-            ...state,
-            customImages: { ...state.customImages, [slot.key]: resized },
-          });
-          renderAll();
-          renderParentModalValues();
-          els.saveStatusNote.textContent = `${slot.label} 그림을 변경했습니다.`;
-        } catch (err) {
-          els.saveStatusNote.textContent = err.message;
-        }
-      });
-      fileLabel.appendChild(fileInput);
-
-      const resetBtn = document.createElement("button");
-      resetBtn.type = "button";
-      resetBtn.className = "clear-img-btn";
-      resetBtn.textContent = "기본";
-      resetBtn.disabled = !hasCustom;
-      resetBtn.dataset.resetCustomSlot = slot.key;
-      resetBtn.addEventListener("click", () => {
-        persistState({
-          ...state,
-          customImages: { ...state.customImages, [slot.key]: null },
-        });
-        renderAll();
-        renderParentModalValues();
-      });
-
-      actions.append(fileLabel, resetBtn);
-      box.append(title, actions);
-      els.customImageGrid.appendChild(box);
-    });
-  }
-
   function renderAll() {
-    if (activeStepMedia.theme !== state.theme || activeStepMedia.dateStr !== formatDateISO()) {
-      rollStepMediaSelection("render-guard");
-    }
     els.html.setAttribute("data-theme", state.theme);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) {
-      metaTheme.setAttribute("content", state.theme === "pororo" ? "#1e88e5" : "#ffeb3b");
-    }
+    if (metaTheme) metaTheme.content = THEMES[state.theme].themeColor;
+    els.cardsGrid.setAttribute("aria-label", routine.label + (context.routineId === "morning" ? " 준비 4단계" : " 정리 4단계"));
+    afterSchool.applyRoutineShell({ context, view, themeId: state.theme, announce: true });
+    tomorrowController.setRoutine(context.routineId);
     renderClockAndCountdown();
     renderWeather();
-    renderProgress();
+    if (context.routineId === "morning") renderProgress();
+    else renderClockArtwork();
     renderCards();
+    if (mediaKey !== identity()) void updateMedia().catch(() => { /* Built-in and fixed illustrations remain available. */ });
   }
 
   function refreshWeather() {
     if (weatherPending) return weatherPending;
+    const requestDay = seoulDateKey();
+    const target = tomorrowController.beginRequest();
     const { lat, lon } = state.location;
     const forecastUrl =
       `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
@@ -1248,10 +1108,13 @@ function initDashboardApp() {
       if (!payload || payload.error || !payload.current && !payload.daily && !payload.hourly) {
         throw new Error("Weather payload missing");
       }
-      weatherData = { ...forecastSnapshot(payload, Date.now()), locationId: FIXED_LOCATION.id };
+      const fetchedAt = Date.now();
+      if (!tomorrowController.update({ forecast: payload, fetchedAt, target })) return;
+      weatherData = { ...forecastSnapshot(payload, fetchedAt), locationId: FIXED_LOCATION.id,
+        tomorrow: routineWeather.normalizeTomorrowForecast(payload, fetchedAt) };
       try { localStorage.setItem(WEATHER_CACHE_KEY, JSON.stringify(weatherData)); }
       catch { /* The live forecast remains usable. */ }
-    }, () => { if (weatherData) weatherData.cached = true; });
+    }).catch(() => { tomorrowController.fail(target); if (weatherData) weatherData.cached = true; });
     const updateAir = readWeather(airUrl).then(payload => {
       const current = payload?.current;
       airData = current ? { measuredAt: seoulMeasurementTime(current.time),
@@ -1261,145 +1124,58 @@ function initDashboardApp() {
       if (forecast.status === "rejected" && weatherData) weatherData.cached = true;
       weatherPending = null;
       renderWeather();
+      if (requestDay !== seoulDateKey()) refreshWeather();
     });
     renderWeather();
     return weatherPending;
   }
 
-  async function handleSlotMediaUpload(stepId, stepTitle, files) {
-    const items = [];
-    let skipped = 0;
-    for (const file of files) {
-      const mimeType = getImageMimeType(file.name) || (file.type?.startsWith("image/") ? file.type : null);
-      if (!mimeType) {
-        skipped += 1;
-        continue;
-      }
-      const relPath = normalizeRelPath(file.name);
-      items.push({
-        id: buildMediaRecordId(state.theme, stepId, relPath),
-        theme: state.theme,
-        step: stepId,
-        relPath,
-        displayName: extractDisplayName(relPath),
-        mimeType,
-        size: file.size,
-        blob: file,
-      });
-    }
-    try {
-      if (items.length > 0) {
-        await putMediaItems(items);
-        mediaPoolCache = await loadMediaPoolByTheme();
-        rollStepMediaSelection("slot-upload");
-        renderAll();
-        renderParentModalValues();
-      }
-      if (els.mediaPoolStatus) {
-        els.mediaPoolStatus.textContent = `${THEMES[state.theme].name} · ${stepTitle}에 ${items.length}개 저장했습니다.${skipped ? ` (제외 ${skipped}개)` : ""}`;
-      }
-    } catch (err) {
-      if (els.mediaPoolStatus) els.mediaPoolStatus.textContent = err.message;
-    }
-  }
+  const tomorrowController = routineWeather.createRoutineWeatherController({
+    positionKey: FIXED_LOCATION.id, cache: weatherData,
+  });
 
-  async function handleBatchMediaUpload(files) {
-    const items = [];
-    let skipped = 0;
-    if (els.mediaPoolStatus) {
-      els.mediaPoolStatus.textContent = "선택한 파일·ZIP을 정리하고 있습니다...";
-    }
-    try {
-      for (const file of files) {
-        const isZip =
-          file.name.toLowerCase().endsWith(".zip") ||
-          file.type === "application/zip" ||
-          file.type === "application/x-zip-compressed";
-        if (isZip) {
-          for await (const entry of parseZipEntries(file, {
-            shouldReadEntry: (entryPath) => classifyMediaPath(entryPath, state.theme) !== null,
-          })) {
-            const meta = classifyMediaPath(entry.path, state.theme);
-            if (!meta) {
-              skipped += 1;
-              continue;
-            }
-            const blob = new Blob([entry.bytes], { type: meta.mimeType });
-            items.push({
-              id: buildMediaRecordId(meta.theme, meta.step, meta.relPath),
-              theme: meta.theme,
-              step: meta.step,
-              relPath: meta.relPath,
-              displayName: meta.displayName,
-              mimeType: meta.mimeType,
-              size: blob.size,
-              blob,
-            });
-          }
-        } else {
-          const meta = classifyMediaPath(file.name, state.theme);
-          if (!meta) {
-            skipped += 1;
-            continue;
-          }
-          items.push({
-            id: buildMediaRecordId(meta.theme, meta.step, meta.relPath),
-            theme: meta.theme,
-            step: meta.step,
-            relPath: meta.relPath,
-            displayName: meta.displayName,
-            mimeType: meta.mimeType,
-            size: file.size,
-            blob: file,
-          });
-        }
-      }
-
-      if (items.length > 0) {
-        await putMediaItems(items);
-        mediaPoolCache = await loadMediaPoolByTheme();
-        rollStepMediaSelection("batch-import");
-        renderAll();
-        renderParentModalValues();
-      }
-      if (els.mediaPoolStatus) {
-        const byTheme = {
-          babyshark: items.filter((it) => it.theme === "babyshark").length,
-          pororo: items.filter((it) => it.theme === "pororo").length,
-        };
-        els.mediaPoolStatus.textContent =
-          items.length > 0
-            ? `총 ${items.length}개 저장 완료 (아기상어 ${byTheme.babyshark}개 · 뽀로로 ${byTheme.pororo}개${skipped ? `, 제외 ${skipped}개` : ""})`
-            : "일치하는 행동 GIF·WebP를 찾지 못했습니다. (각 단계의 '+ 파일 추가'를 이용해 보세요)";
-      }
-    } catch (err) {
-      if (els.mediaPoolStatus) {
-        els.mediaPoolStatus.textContent = err.message || "파일 가져오기에 실패했습니다.";
-      }
-    }
+  const mirrorLabels = {
+    REVISION_CONFLICT: "다른 기기에서 서버 사본이 바뀌었습니다.",
+    MISSING_BASELINE: "서버에 이미 사본이 있습니다.",
+    INVALID_STATE: "서버가 이 형식의 사본을 받지 못했습니다.",
+    PAYLOAD_TOO_LARGE: "그림을 포함한 사본이 서버 저장 한도를 넘었습니다.",
+    STATE_WRITE_FAILED: "서버에서 사본을 저장하지 못했습니다.",
+    MIRROR_UNAVAILABLE: "서버 사본을 확인하지 못했습니다.",
+  };
+  function mirrorStatus() {
+    const status = mirror?.getStatus() || {};
+    const message = !status.available ? "진행은 이 기기에 저장됩니다." : status.paused
+      ? (mirrorLabels[status.error] || "서버 사본 저장이 중지되었습니다.") : "이 기기의 진행을 로컬 서버에도 저장합니다.";
+    return { ...status, message };
   }
-
-  function applyParentFormChanges() {
-    if (!els.chkSound.checked || feedback.finalJingle !== els.chkFinalJingle.checked) stampAudio.stop();
-    feedback.finalJingle = els.chkFinalJingle.checked;
-    feedback.reduceMotion = els.chkReduceMotion.checked;
-    try {
-      localStorage.setItem(FEEDBACK_KEY, JSON.stringify(feedback));
-    } catch {
-      els.saveStatusNote.textContent = "이 탭을 닫으면 효과 설정이 초기화될 수 있어요.";
-    }
-    applyFeedbackMotion();
-    persistState({
-      ...state,
-      childName: els.inputChildName.value,
-      schoolLabel: (els.inputSchoolLabel.value || "어린이집").trim().slice(0, 20),
-      prepStartTime: els.inputPrepStart.value || state.prepStartTime,
-      departureTime: els.inputDepartureTime.value || state.departureTime,
-      location: { ...FIXED_LOCATION },
-      soundEnabled: els.chkSound.checked,
-    });
-    renderAll();
-  }
+  mirror = createLocalStateSync({
+    storage: { readDocument: readState, readMirrorMetadata: readMirrorMeta, writeMirrorMetadata: writeMirrorMeta,
+      restoreInitial: ({ initializationToken, state }) => restoreInitialState(initializationToken, state) },
+    validateDocument: validateStateV2,
+    migrateLegacyState: (legacy) => migrateLegacyV1(JSON.stringify(legacy), null, null, seoulDateKey(), defaults),
+    onStatus: () => {
+      const status = mirrorStatus();
+      const note = document.getElementById("mirror-status");
+      const retry = document.getElementById("btn-retry-mirror");
+      if (note) note.textContent = status.message;
+      if (retry) retry.hidden = !(status.available && status.paused);
+    },
+  });
+  editor = createRoutineSettings({
+    getDocument: () => board, getContext: () => context, commit,
+    onClose: () => els.parentDialog.close(),
+    getMirrorStatus: mirrorStatus, onRetryMirror: () => mirror.syncNow(),
+    onMediaChange: async (target, { reason } = {}) => {
+      if (!sameContext(target, context) || state.theme !== target.themeId) return;
+      if (reason !== "fixed-image") await updateMedia();
+    },
+    onPreviewSound: (kind, { feedback, doneCount }) => {
+      stampAudio.unlock();
+      if (kind === "undo") stampAudio.undo();
+      else stampAudio.stamp({ completionCount: kind === "final" && feedback.finalJingle ? (doneCount === 3 ? 3 : 4) : 0,
+        finale: kind === "final" && feedback.finalJingle });
+    },
+  });
 
   setupClockExpansion(els.clockFace);
 
@@ -1421,8 +1197,12 @@ function initDashboardApp() {
       els.parentHoldRing.style.strokeDashoffset = String(circumference * (1 - ratio));
     },
     () => {
-      renderParentModalValues();
-      els.parentDialog.showModal();
+      invalidateInput();
+      stampAudio.stop();
+      afterSchool.clearCompletionFeedback();
+      void editor.open().then(() => {
+        if (boardError || initial.recovery?.length) els.saveStatusNote.textContent = boardError || "기존 기록 일부를 확인해 주세요. 원본은 이 기기에 보관했습니다.";
+      });
     }
   );
 
@@ -1445,112 +1225,7 @@ function initDashboardApp() {
     stampAudio.stop();
     backdropPointerId = null;
     els.parentDialog.returnValue = "";
-  });
-
-  const closeDialog = () => {
-    applyParentFormChanges();
-    els.parentDialog.close();
-  };
-  els.btnCloseDialog.addEventListener("click", closeDialog);
-  els.btnSaveClose.addEventListener("click", closeDialog);
-
-  els.parentDialog.querySelectorAll("[data-theme-choice]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const chosen = btn.dataset.themeChoice;
-      const changed = chosen !== state.theme;
-      persistState({ ...state, theme: chosen });
-      if (changed) {
-        rollStepMediaSelection("theme-switch");
-      }
-      renderAll();
-      renderParentModalValues();
-    });
-  });
-
-  if (els.inputBatchMedia) {
-    els.inputBatchMedia.addEventListener("change", async (e) => {
-      const files = Array.from(e.target.files || []);
-      e.target.value = "";
-      if (files.length === 0) return;
-      await handleBatchMediaUpload(files);
-    });
-  }
-
-  if (els.btnRerollMedia) {
-    els.btnRerollMedia.addEventListener("click", () => {
-      const themeBuckets = mediaPoolCache[state.theme] || createEmptyMediaBuckets();
-      const counts = STEP_IDS.map((stepId) => (themeBuckets[stepId] || []).length);
-      const totalItems = counts.reduce((acc, n) => acc + n, 0);
-      const rerollableSteps = counts.filter((n) => n >= 2).length;
-      const visibleRerolls = STEP_IDS.some((stepId, idx) => counts[idx] >= 2 && !state.customImages[stepId]);
-      const fixedSteps = STEP_IDS.filter((stepId) => Boolean(state.customImages[stepId])).length;
-
-      rollStepMediaSelection("manual-reroll");
-      renderAll();
-      renderParentModalValues();
-
-      if (els.mediaPoolStatus) {
-        const themeName = THEMES[state.theme].name;
-        if (totalItems === 0) {
-          els.mediaPoolStatus.textContent = `${themeName} 테마에 등록된 행동 그림이 없습니다. 먼저 ZIP이나 파일을 추가해 주세요.`;
-        } else if (rerollableSteps === 0) {
-          els.mediaPoolStatus.textContent = `${themeName} 테마는 단계별로 1개만 있어 바꿀 다른 그림이 없습니다. (2개 이상 등록 시 랜덤 변경)`;
-        } else if (!visibleRerolls) {
-          els.mediaPoolStatus.textContent = "후보가 있는 단계에 섹션 6 고정 그림이 설정되어 있습니다. 랜덤 그림을 표시하려면 해당 단계의 고정 그림을 초기화해 주세요.";
-        } else {
-          const fixedNote = fixedSteps > 0 ? ` (섹션 6 고정 그림 ${fixedSteps}개는 유지됨)` : "";
-          els.mediaPoolStatus.textContent = `${themeName} 테마 그림을 새로 뽑았습니다.${fixedNote}`;
-        }
-      }
-    });
-  }
-
-  if (els.btnClearThemeMedia) {
-    els.btnClearThemeMedia.addEventListener("click", async () => {
-      try {
-        await clearMediaByTheme(state.theme);
-        mediaPoolCache = await loadMediaPoolByTheme();
-        rollStepMediaSelection("clear-theme");
-        renderAll();
-        renderParentModalValues();
-        if (els.mediaPoolStatus) {
-          els.mediaPoolStatus.textContent = `${THEMES[state.theme].name} 테마 풀을 모두 비웠습니다.`;
-        }
-      } catch (err) {
-        if (els.mediaPoolStatus) els.mediaPoolStatus.textContent = err.message;
-      }
-    });
-  }
-
-  els.btnParentUndo.addEventListener("click", () => {
-    handleUndoLast();
-    renderParentModalValues();
-  });
-
-  els.btnParentReset.addEventListener("click", () => {
-    stampAudio.stop();
-    stampInputReadyAt = 0;
-    persistState({
-      ...state,
-      stepsCompleted: [false, false, false, false],
-      lastStampedDate: formatDateISO(),
-    });
-    renderAll();
-    renderParentModalValues();
-  });
-
-  [els.inputChildName, els.inputSchoolLabel, els.inputPrepStart, els.inputDepartureTime].forEach((el) =>
-    el.addEventListener("change", applyParentFormChanges)
-  );
-  [els.chkSound, els.chkFinalJingle, els.chkReduceMotion].forEach((el) =>
-    el.addEventListener("change", applyParentFormChanges)
-  );
-  els.parentDialog.querySelectorAll("[data-preview-sound]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const kind = button.dataset.previewSound;
-      if (kind === "undo") stampAudio.undo();
-      else stampAudio.stamp(kind === "final" && feedback.finalJingle);
-    });
+    els.parentLockBtn.focus();
   });
 
   els.btnFullscreen.addEventListener("click", async () => {
@@ -1583,6 +1258,8 @@ function initDashboardApp() {
       renderClockAndCountdown();
     } else {
       stampAudio.stop();
+      invalidateInput();
+      afterSchool.clearCompletionFeedback();
     }
   });
 
@@ -1618,15 +1295,24 @@ function initDashboardApp() {
     setInterval(update, 5 * 60 * 1000);
   }
 
-  window.addEventListener("pagehide", () => {
+  window.addEventListener("blur", invalidateInput);
+  window.addEventListener("resize", invalidateInput);
+  document.addEventListener("beforetoggle", (event) => {
+    if (event.target.matches?.("dialog") && event.newState === "open") {
+      invalidateInput();
+      stampAudio.stop();
+      afterSchool.clearCompletionFeedback();
+    }
+  }, true);
+  window.addEventListener("pagehide", (event) => {
     stampAudio.stop();
-    const urls = [];
-    STEP_IDS.forEach((stepId) => {
-      const url = activeStepMedia.byStep?.[stepId]?.url;
-      if (url) urls.push(url);
-    });
-    revokeUrls(urls);
-    revokePendingUrls();
+    invalidateInput();
+    if (!event.persisted) {
+      ++mediaTicket;
+      revokeUrls(Object.values(activeStepMedia.byStep).map((item) => item.url));
+      revokePendingUrls();
+      stopSubscription();
+    }
   });
 
   systemMotion.addEventListener("change", () => {
@@ -1635,19 +1321,25 @@ function initDashboardApp() {
   });
   applyFeedbackMotion();
   renderAll();
-  loadMediaPoolByTheme()
-    .then((loadedPool) => {
-      mediaPoolCache = loadedPool;
-      rollStepMediaSelection("init");
-      renderCards();
-      if (els.parentDialog.open) {
-        renderParentModalValues();
-      }
-    })
-    .catch(() => {
-      // IndexedDB unavailable; keep built-in SVG illustrations
-    });
-  syncFromServerIfEmpty();
+  if (bootError) showFailure(bootError);
+  const stopSubscription = subscribeToState(({ document: latest, error }) => {
+    if (error) { showFailure(error); return; }
+    if (latest.revision <= board.revision) return;
+    stampAudio.stop();
+    const selection = JSON.stringify(run.mediaSelectionByTheme[state.theme]);
+    adoptDocument(latest);
+    if (selection !== JSON.stringify(run.mediaSelectionByTheme[state.theme])) void updateMedia().catch(() => {});
+    if (els.parentDialog.open) void editor.render();
+  });
+  if (!bootError) {
+    void mirror.bootstrapLocalMirror({ eligibleForRestore: !!initial.bootstrapToken, initializationToken: initial.bootstrapToken })
+      .then((result) => {
+        if (result.restored && result.document.revision >= board.revision) {
+          const day = initial.context.dateKey;
+          adoptDocument(result.document, { dateKey: day, routineId: result.document.days[day].lastSelectedRoutineId });
+        }
+      });
+  }
   refreshWeather();
   requestWakeLock();
   setInterval(renderClockAndCountdown, 1000);

@@ -1,0 +1,154 @@
+"""Synthetic browser fixtures exercise real IndexedDB; no private data or operational ledger."""
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import io
+import threading
+import zipfile
+
+import pytest
+from playwright.sync_api import sync_playwright
+
+
+@pytest.fixture
+def routine_page():
+    root = Path(__file__).resolve().parents[1]
+
+    class QuietHandler(SimpleHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(root / "web")))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(viewport={"width": 1280, "height": 800}, timezone_id="Asia/Seoul")
+            page.route("https://**/*", lambda route: route.abort())
+            page.route("**/app.js?*", lambda route: route.fulfill(body="", content_type="text/javascript"))
+            page.route("**/supplies.js?*", lambda route: route.fulfill(body="", content_type="text/javascript"))
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            yield page
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_scoped_media_storage_and_legacy_deletion(routine_page):
+    result = routine_page.evaluate("""async () => {
+      const m = await import('./routine_media.js?release=v26');
+      const old = await import('./media_store.js?release=v26');
+      const scope = {routineId:'after_school', themeId:'tayo', stepId:'bag_away'};
+      const item = {relPath:'same.gif', blob:new Blob(['synthetic'],{type:'image/gif'})};
+      await m.putRoutineMedia({...scope, items:[item]});
+      await m.putRoutineMedia({routineId:'morning', themeId:'tayo', stepId:'step4', items:[item]});
+      const before = await m.loadRoutineMedia(scope);
+      await old.clearMediaByTheme('tayo');
+      const after = await m.loadRoutineMedia(scope);
+      const morning = await m.loadRoutineMedia({routineId:'morning',themeId:'tayo'});
+      await m.putRoutineMedia({...scope, themeId:'pororo',items:[item]});
+      await m.clearRoutineMedia(scope);
+      const cleared = await m.loadRoutineMedia(scope);
+      const other = await m.loadRoutineMedia({...scope,themeId:'pororo'});
+      return {before:before.bag_away.length, after:after.bag_away.length,
+        morning:morning.step4.length, cleared:cleared.bag_away.length, other:other.bag_away.length,
+        id:after.bag_away[0].id, text:await after.bag_away[0].blob.text()};
+    }""")
+    assert result == {"before": 1, "after": 1, "morning": 0, "cleared": 0, "other": 1,
+                      "id": "after_school:tayo:bag_away:same.gif", "text": "synthetic"}
+
+
+def test_strict_media_scopes_and_zip_classification(routine_page):
+    result = routine_page.evaluate("""async () => {
+      const m = await import('./routine_media.js?release=v26');
+      const scope = {routineId:'after_school',themeId:'tayo',stepId:'bag_away'};
+      const invalid = [];
+      for (const bad of [{routineId:'night'}, {themeId:'other'}, {stepId:'step4'}]) {
+        try { await m.clearRoutineMedia({...scope,...bad}); invalid.push(false); }
+        catch { invalid.push(true); }
+      }
+      for (const bad of [
+        {theme:'pororo',relPath:'x.gif',blob:new Blob(['x'],{type:'image/gif'})},
+        {id:'morning:tayo:bag_away:x.gif',relPath:'x.gif',blob:new Blob(['x'],{type:'image/gif'})},
+        {relPath:'../x.gif',blob:new Blob(['x'],{type:'image/gif'})},
+      ]) {
+        try { await m.putRoutineMedia({...scope,items:[bad]}); invalid.push(false); }
+        catch { invalid.push(true); }
+      }
+      return {invalid,
+        one:m.classifyRoutineMediaPath('pororo/bag_away.gif',scope),
+        korean:m.classifyRoutineMediaPath('타요/신발.gif',{...scope,themeId:'pororo'}),
+        ambiguous:m.classifyRoutineMediaPath('bag_away/wash_hands.gif',scope),
+        twoThemes:m.classifyRoutineMediaPath('tayo/pororo/bag_away.gif',scope),
+        unknown:m.classifyRoutineMediaPath('unknown.gif',scope)};
+    }""")
+    assert all(result["invalid"])
+    assert result["one"]["theme"] == "pororo"
+    assert result["one"]["step"] == "bag_away"
+    assert result['korean']['theme'] == 'tayo'
+    assert result['korean']['step'] == 'shoes_away'
+    assert result["ambiguous"] is result["twoThemes"] is result["unknown"] is None
+
+
+def test_all_theme_slots_sources_reroll_and_deleted_selection_fallback(routine_page):
+    result = routine_page.evaluate("""async () => {
+      const m = await import('./routine_media.js?release=v26');
+      const themes = ['babyshark','pororo','tayo','numberblocks'];
+      const document = {preferences:{customImages:{}}, afterSchoolImages:{}, afterSchoolImagesByTheme:{}};
+      const results = [];
+      for (const themeId of themes) {
+        document.afterSchoolImagesByTheme[themeId] = {};
+        for (const stepId of m.AFTER_SCHOOL_STEP_IDS) {
+          const scope = {routineId:'after_school',themeId,stepId};
+          document.afterSchoolImages[stepId] = 'common';
+          document.afterSchoolImagesByTheme[themeId][stepId] = themeId+stepId;
+          await m.putRoutineMedia({...scope, items:[{relPath:'one.gif',blob:new Blob(['1'],{type:'image/gif'})},
+            {relPath:'two.gif',blob:new Blob(['2'],{type:'image/gif'})}]});
+          const pool = await m.loadRoutineMedia(scope);
+          const chosen = m.selectRoutineMedia({...scope,pool,rng:()=>0});
+          const rerolled = m.selectRoutineMedia({...scope,pool,previous:chosen,rng:()=>0});
+          const resolve = () => m.resolveRoutineStepMedia({...scope,document,pool:pool[stepId],selectedId:chosen[stepId],
+            defaultUrl:'default',createObjectURL:()=> 'blob:synthetic'});
+          const first = resolve();
+          document.afterSchoolImagesByTheme[themeId][stepId] = null;
+          const common = resolve();
+          const missing = m.resolveRoutineStepMedia({...scope,document,pool:[],selectedId:chosen[stepId],defaultUrl:'default'});
+          document.afterSchoolImages[stepId] = null;
+          const empty = m.resolveRoutineStepMedia({...scope,document,pool:[],selectedId:chosen[stepId],defaultUrl:'default'});
+          results.push({themeId,first:first.source,common:common.source,missing:missing.source,empty:empty.source,
+            changed:chosen[stepId]!==rerolled[stepId]});
+        }
+      }
+      return results;
+    }""")
+    assert len(result) == 16
+    for slot in result:
+        pool_first = slot["themeId"] in ("tayo", "numberblocks")
+        assert slot["first"] == ("pool" if pool_first else "theme-fixed")
+        assert slot["common"] == ("pool" if pool_first else "common-fixed")
+        assert slot["missing"] == "common-fixed"
+        assert slot["empty"] == "default"
+        assert slot["changed"]
+
+
+def test_zip_import_reports_unclassified_and_keeps_other_modes(routine_page):
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, 'w', zipfile.ZIP_STORED) as zipped:
+        zipped.writestr('tayo/shoes_away.gif', b'synthetic-one')
+        zipped.writestr('pororo/bag_away.gif', b'synthetic-two')
+        zipped.writestr('bag_away/wash_hands.gif', b'ambiguous')
+        zipped.writestr('unknown.gif', b'unknown')
+    result = routine_page.evaluate("""async bytes => {
+      const m = await import('./routine_media.js?release=v26');
+      const result = await m.importRoutineMedia({routineId:'after_school',themeId:'babyshark',
+        files:[new File([new Uint8Array(bytes)],'synthetic.zip',{type:'application/zip'})]});
+      const tayo=await m.loadRoutineMedia({routineId:'after_school',themeId:'tayo'});
+      const pororo=await m.loadRoutineMedia({routineId:'after_school',themeId:'pororo'});
+      const morning=await m.loadRoutineMedia({routineId:'morning',themeId:'tayo'});
+      return {...result, tayo:tayo.shoes_away.length, pororo:pororo.bag_away.length, morning:morning.step1.length};
+    }""", list(archive.getvalue()))
+    assert result == {'saved': 2, 'unclassified': 2, 'tayo': 1, 'pororo': 1, 'morning': 0,
+                      'byTheme': {'babyshark':0,'pororo':1,'tayo':1,'numberblocks':0}}

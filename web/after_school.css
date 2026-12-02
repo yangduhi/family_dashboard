@@ -1,0 +1,117 @@
+/* R6 child presentation. Native columns, card sizes, controls and clock are shared. */
+[data-routine-id="after_school"].dashboard-shell {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+[data-routine-id="after_school"] .header-band {
+  grid-template-columns: max-content minmax(0, 1fr) auto;
+  grid-template-areas: "clock weather lock";
+}
+
+[data-routine-id="after_school"] .weather-zone {
+  inline-size: 100%;
+  justify-self: stretch;
+}
+
+[data-routine-id="after_school"] :is(.progress-band, .progress-track, .daycare-goal),
+[data-routine-id="after_school"] .weather-zone > :not(#after-school-weather),
+#after-school-weather[hidden],
+.after-school-live[hidden] {
+  display: none !important;
+}
+
+[data-routine-id="after_school"] .step-card .active-helper {
+  opacity: 1;
+  visibility: visible;
+}
+
+[data-routine-id="after_school"] .step-card:not(.is-active) .mini-mascot {
+  display: none;
+}
+
+[data-routine-id="after_school"] .step-card.is-skipped .step-art {
+  opacity: .78;
+}
+
+[data-routine-id="after_school"] .is-skipped .stamp-overlay {
+  display: none;
+}
+
+.after-school-live {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  margin: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+[data-routine-id="after_school"] .after-school-weather-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+[data-routine-id="after_school"] .after-school-weather-current {
+  display: grid;
+  gap: 5px;
+  min-inline-size: 0;
+}
+
+[data-routine-id="after_school"] .after-school-weather-date {
+  color: var(--tip-ink);
+  font-size: 16px;
+  font-weight: 700;
+  word-break: keep-all;
+}
+
+[data-routine-id="after_school"] .after-school-weather-condition {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: clamp(13px, 1.75dvh, 16px);
+}
+
+[data-routine-id="after_school"] .after-school-weather-range {
+  font-size: clamp(12px, 1.65dvh, 15px);
+  color: var(--ink-muted);
+}
+
+[data-routine-id="after_school"] .after-school-weather-hours {
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+  border-inline-start: 1px solid var(--card-border);
+  padding-inline-start: 12px;
+}
+
+[data-routine-id="after_school"] .after-school-weather-hours h2 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+[data-routine-id="after_school"] .after-school-weather-source {
+  margin-block-start: 8px;
+  padding-block-start: 5px;
+  border-block-start: 1px solid var(--card-border);
+  font-size: 12px;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 570px) {
+  [data-routine-id="after_school"] .after-school-weather-main {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  [data-routine-id="after_school"] .after-school-weather-hours {
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--card-border);
+    padding: 6px 0 0;
+  }
+}

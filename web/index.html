@@ -2,16 +2,18 @@
 <html lang="ko" data-theme="babyshark">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#ffeb3b">
   <meta name="family-dashboard-shell" content="2">
-  <meta name="family-dashboard-release" content="v19">
+  <meta name="family-dashboard-release" content="v26">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <title>어린이집 등원 준비 가족 대시보드</title>
+  <title>등원 준비 · 하원 정리 가족 대시보드</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="stylesheet" crossorigin="anonymous" referrerpolicy="no-referrer" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-  <link rel="stylesheet" href="./styles.css?release=v19">
+  <link rel="stylesheet" href="./styles.css?release=v26">
+  <link rel="stylesheet" href="./after_school.css?release=v26">
+  <link rel="stylesheet" href="./routine_settings.css?release=v26">
 </head>
 <body>
   <div class="scenic-layer" aria-hidden="true">
@@ -140,7 +142,7 @@
         </button>
         <button type="button" class="supplies-button" id="supplies-button" aria-label="키즈노트"
           aria-haspopup="dialog" aria-controls="supplies-dialog" hidden>
-          <img src="./kidsnote_app_icon.svg?release=v19" alt="" width="36" height="36">
+          <img src="./kidsnote_app_icon.svg?release=v26" alt="" width="36" height="36">
         </button>
       </div>
     </header>
@@ -186,6 +188,10 @@
       <button type="button" id="btn-close-dialog" class="dialog-close-btn">닫기</button>
     </div>
 
+    <div class="routine-mode-tabs" role="tablist" aria-label="설정할 모드">
+      <button type="button" id="routine-tab-morning" role="tab" data-editor-routine="morning" aria-controls="routine-panel-morning" aria-selected="true" tabindex="0">등원</button>
+      <button type="button" id="routine-tab-after-school" role="tab" data-editor-routine="after_school" aria-controls="routine-panel-after-school" aria-selected="false" tabindex="-1">하원</button>
+    </div>
     <div class="dialog-body">
       <small id="shell-release" class="status-note"></small>
       <section class="setting-section" id="supplies-details" aria-labelledby="supplies-details-title" hidden>
@@ -193,7 +199,13 @@
         <p id="supplies-status" role="status"></p>
         <a id="supplies-login" href="./api/supplies/login" hidden>가족 보드 로그인</a>
       </section>
-      <section class="setting-section">
+      <div id="routine-panel-morning" role="tabpanel" aria-labelledby="routine-tab-morning">
+      <div id="routine-editor-fields">
+      <div class="routine-editor-heading">
+        <h3 id="routine-editor-title">등원 설정</h3>
+        <button type="button" id="btn-open-routine" class="parent-action-btn primary">이 모드 열기</button>
+      </div>
+      <section class="setting-section" id="routine-primary-settings">
         <h3>1. 캐릭터 테마 선택 (아이 화면에는 숨겨짐)</h3>
         <div class="theme-picker">
           <button type="button" class="theme-option-btn" data-theme-choice="babyshark">
@@ -202,11 +214,18 @@
           <button type="button" class="theme-option-btn" data-theme-choice="pororo">
             🐧 뽀로로 버전
           </button>
+          <button type="button" class="theme-option-btn" data-theme-choice="tayo">
+            🚌 타요 친구들
+          </button>
+          <button type="button" class="theme-option-btn" data-theme-choice="numberblocks">
+            🔢 넘버블록스
+          </button>
         </div>
       </section>
 
-      <section class="setting-section">
-        <h3>2. 도장 되돌리기 및 오늘 초기화</h3>
+      <section class="setting-section" id="routine-record-actions">
+        <h3>2. 도장 되돌리기 및 기록 초기화</h3>
+        <p id="routine-action-target" class="status-note"></p>
         <div class="btn-row">
           <button type="button" class="parent-action-btn warn" id="btn-parent-undo">
             ↩ 방금 찍은 도장 1단계 취소
@@ -215,37 +234,40 @@
             🔄 오늘 도장 전체 초기화 (0/4)
           </button>
         </div>
+        <div class="btn-row" id="coat-actions" hidden>
+          <button type="button" class="parent-action-btn" id="btn-coat-skip">오늘 겉옷 생략</button>
+        </div>
       </section>
 
-      <section class="setting-section">
-        <h3>3. 아이 이름 · 출발 시간 · 우리 동네 날씨</h3>
+      <section class="setting-section" id="routine-morning-settings" data-morning-only>
+        <h3>3. 아이 이름 · 모드 설정</h3>
         <div class="form-grid">
-          <label class="field-label">
-            아이 이름 / 애칭
-            <input type="text" id="input-child-name" maxlength="20" placeholder="친구야">
+          <label class="field-label routine-child-name" id="routine-child-name-field">
+            <span>아이 호칭</span>
+            <input type="text" id="input-child-name" maxlength="20" placeholder="친구야" autocomplete="off">
           </label>
-          <label class="field-label">
+          <label class="field-label" data-morning-only>
             기관 명칭
             <input type="text" id="input-school-label" maxlength="20" placeholder="어린이집">
           </label>
-          <label class="field-label">
+          <label class="field-label" data-morning-only>
             준비 시작 시각
             <input type="time" id="input-prep-start">
           </label>
-          <label class="field-label">
+          <label class="field-label" data-morning-only>
             목표 출발 시각
             <input type="time" id="input-departure-time">
           </label>
-          <div class="field-label" style="grid-column: 1 / -1">
+          <div class="field-label" id="routine-location-field" style="grid-column: 1 / -1">
             우리 동네 (실시간 날씨·미세먼지)
             <div class="fixed-location-pill" id="fixed-location-badge">📍 서울 강동구 상일동 (고정)</div>
           </div>
         </div>
       </section>
 
-      <section class="setting-section">
-        <h3>4. 효과음과 화면 움직임</h3>
-        <div class="toggle-row">
+      <section class="setting-section" id="routine-extra-feedback">
+        <h3>소리 미리듣기 · 전체화면</h3>
+        <div class="toggle-row" id="routine-feedback-toggles">
           <label class="toggle-check">
             <input type="checkbox" id="chk-sound">
             효과음 자동 재생
@@ -271,9 +293,9 @@
         </div>
       </section>
 
-      <section class="setting-section">
+      <section class="setting-section" id="routine-action-media">
         <div class="media-pool-head">
-          <h3>5. 테마별 행동 GIF·WebP 랜덤 풀 (태블릿 브라우저 전용 저장)</h3>
+          <h3 id="routine-media-title">행동 그림 · 모음</h3>
           <span class="media-pool-theme-label" id="media-pool-theme-label">현재 테마: 🦈 아기상어</span>
         </div>
         <div class="btn-row media-pool-actions">
@@ -284,7 +306,7 @@
               id="input-batch-media"
               multiple
               accept="image/*,.zip,application/zip,application/x-zip-compressed"
-              style="display: none"
+              class="routine-file-input"
             >
           </label>
           <button type="button" class="parent-action-btn" id="btn-reroll-media">
@@ -297,17 +319,27 @@
         <div class="status-note" id="media-pool-status">
           앱을 열거나 테마·날짜가 바뀔 때 등록된 GIF·WebP 중 1종을 랜덤 고정합니다.
         </div>
+        <p class="status-note" id="media-upload-summary" hidden></p>
         <div class="media-pool-grid" id="media-pool-grid"></div>
       </section>
 
-      <section class="setting-section">
+      <section class="setting-section" id="routine-custom-media">
         <h3>6. 개별 고정 그림 / 사진 직접 바꾸기 (PNG · JPG · WEBP · GIF · SVG)</h3>
         <div class="custom-image-grid" id="custom-image-grid"></div>
+      </section>
+      <section class="setting-section" id="routine-device-settings" aria-label="기기 정보"></section>
+      </div>
+      </div>
+      <div id="routine-panel-after-school" role="tabpanel" aria-labelledby="routine-tab-after-school" hidden inert></div>
+      <section class="setting-section" aria-labelledby="mirror-status-title">
+        <h3 id="mirror-status-title">서버 사본</h3>
+        <p id="mirror-status" class="status-note"></p>
+        <button type="button" class="parent-action-btn" id="btn-retry-mirror" hidden>서버 사본 다시 시도</button>
       </section>
     </div>
 
     <div class="dialog-foot">
-      <span class="status-note" id="save-status-note">변경 사항은 태블릿에 자동 저장됩니다.</span>
+      <span class="status-note" id="save-status-note" role="status" aria-live="polite">설정 중에는 아이 화면의 모드를 바꾸지 않아요.</span>
       <button type="button" id="btn-save-close" class="parent-action-btn primary">확인 및 닫기</button>
     </div>
   </dialog>
@@ -389,7 +421,7 @@
     </div>
   </dialog>
 
-  <script type="module" src="./app.js?release=v19"></script>
-  <script type="module" src="./supplies.js?release=v19"></script>
+  <script type="module" src="./app.js?release=v26"></script>
+  <script type="module" src="./supplies.js?release=v26"></script>
 </body>
 </html>

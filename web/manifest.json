@@ -1,11 +1,11 @@
 {
-  "name": "등원 준비 대시보드",
-  "short_name": "등원 대시보드",
-  "description": "갤럭시 탭 S7 어린이집 등원 준비 가족 대시보드 (아기상어 · 뽀로로)",
+  "name": "등원·하원 가족 대시보드",
+  "short_name": "가족 대시보드",
+  "description": "등원 준비와 하원 정리를 네 행동 카드로 따라가는 가족 대시보드",
   "start_url": "./",
   "scope": "./",
   "display": "fullscreen",
-  "orientation": "landscape",
+  "orientation": "any",
   "background_color": "#fff2b4",
   "theme_color": "#ffeb3b",
   "icons": [

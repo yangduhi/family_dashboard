@@ -3,13 +3,14 @@ from __future__ import annotations
 import base64
 import json
 import math
-import os
 import re
 import threading
+import time
 import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import pytest
 from playwright.sync_api import expect, sync_playwright
 
 from app.server import start_server
@@ -39,6 +40,43 @@ MOCK_FORECAST_JSON = {
 MOCK_AIR_JSON = {
     "current": {"pm10": 18.0, "pm2_5": 9.0},
 }
+
+
+def _read_v2_document(page, key="state", *, after_revision=None):
+    """Read the committed document, never the preserved v1 migration input."""
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        value = page.evaluate(
+            """async key => {
+          if (!(await indexedDB.databases()).some(db => db.name === 'family_dashboard_state_v2')) return false;
+          return new Promise((resolve, reject) => {
+            const opening = indexedDB.open('family_dashboard_state_v2');
+            opening.onerror = () => reject(opening.error);
+            opening.onsuccess = () => {
+                const db = opening.result;
+                if (!db.objectStoreNames.contains('documents')) { db.close(); resolve(false); return; }
+                const transaction = db.transaction('documents', 'readonly');
+                const request = transaction.objectStore('documents').get(key);
+                transaction.oncomplete = () => {
+                    db.close();
+                    const value = request.result;
+                    resolve(value || false);
+                };
+                transaction.onabort = () => { db.close(); reject(transaction.error); };
+            };
+          });
+            }""", key,
+        )
+        if value and (after_revision is None or value["revision"] > after_revision):
+            return value
+        page.wait_for_timeout(20)
+    raise AssertionError(f"V2 documents/{key} did not reach revision after {after_revision}")
+
+
+def _expect_pool_counts(page, counts):
+    expect(page.locator(".media-pool-card h4")).to_have_text([
+        re.compile(rf".+ · {count}개$") for count in counts
+    ])
 
 
 def _open_parent_dialog_by_touch(page) -> None:
@@ -172,20 +210,26 @@ def test_clock_expansion_gestures_focus_art_and_layout(tmp_path: Path) -> None:
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
-            for theme in ("babyshark", "pororo"):
+            for theme in ("babyshark", "pororo", "tayo", "numberblocks"):
                 page = browser.new_page(viewport={"width": 1280, "height": 800}, has_touch=True, timezone_id="Asia/Seoul")
                 page.route("https://**/*", lambda route: route.abort())
-                page.route("**/api/state", lambda route: route.fulfill(status=404))
+                page.route("**/api/v2/state", lambda route: route.fulfill(status=404))
                 custom = "data:image/png;base64," + base64.b64encode(TINY_PNG_BYTES).decode()
-                if theme == "pororo":
-                    svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="24"/></svg>'
-                    custom = "data:image/svg+xml;base64," + base64.b64encode(svg).decode()
-                seed = {"theme": theme, "customImages": {f"mascot_{theme}": custom}}
+                # A previous release stored SVG uploads in all three mascot slots.
+                # The active PNG and unrelated SVG stamps must survive startup recovery.
+                legacy = "data:image/svg+xml;base64,PHN2Zy8+"
+                other = "pororo" if theme == "babyshark" else "babyshark"
+                seed = {"theme": theme, "customImages": {f"mascot_{theme}": custom,
+                        f"mascot_{other}": legacy, "mascot": legacy, "stamp": legacy}}
                 page.add_init_script(f"localStorage.setItem('family_dashboard_state_v1', JSON.stringify({json.dumps(seed)}))")
                 page.clock.install(time=datetime(2026, 11, 23, 1, 8, tzinfo=timezone.utc))
                 page.clock.pause_at(datetime(2026, 11, 23, 1, 9, tzinfo=timezone.utc))
                 page.goto(f"http://127.0.0.1:{srv.server_port}/")
                 expect(page.locator("html")).to_have_attribute("data-theme", theme)
+                assert page.evaluate("JSON.parse(localStorage.getItem('family_dashboard_state_v1'))") == seed
+                saved = _read_v2_document(page)["preferences"]["customImages"]
+                assert saved["mascot"] is None and saved[f"mascot_{other}"] is None
+                assert saved[f"mascot_{theme}"] == custom and saved["stamp"] == legacy
                 face, trigger, dialog = [page.locator("#" + id_) for id_ in ("clock-face", "clock-expand", "clock-dialog")]
                 expect(trigger).to_have_accessible_name("시계 크게 보기")
                 expect(trigger).to_have_attribute("aria-haspopup", "dialog")
@@ -234,15 +278,16 @@ def test_clock_expansion_gestures_focus_art_and_layout(tmp_path: Path) -> None:
                     expect(art).to_be_visible()
                     expect(art).to_have_attribute("src", custom)
                     assert art.evaluate("async el => { await el.decode(); return el.naturalWidth > 0; }")
-                    background = "rgb(254, 215, 25)" if theme == "babyshark" else "rgb(0, 126, 198)"
+                    background = {
+                        "babyshark": "rgb(254, 215, 25)", "pororo": "rgb(0, 126, 198)",
+                        "tayo": "rgb(128, 172, 250)", "numberblocks": "rgb(255, 189, 173)",
+                    }[theme]
                     expect(dialog).to_have_css("background-color", background)
                     assert "drop-shadow" in art.evaluate("el => getComputedStyle(el).filter")
                     before = face.locator(".clock-second").evaluate("el => getComputedStyle(el).rotate")
                     page.clock.run_for(1000)
                     assert face.locator(".clock-second").evaluate("el => getComputedStyle(el).rotate") != before
                     _check_expanded_clock(page, face, dialog)
-                    if directory := os.getenv("FAMILY_CLOCK_SCREENSHOT_DIR"):
-                        page.screenshot(path=Path(directory) / f"clock-{theme}-{width}x{height}.png")
                     if width == 1280:
                         close.tap()
                     elif width == 800:
@@ -306,7 +351,7 @@ def test_browser_child_lock_touch_holds_and_theme_persistence(tmp_path: Path) ->
             )
             # Pre-seed legacy location ('seoul') and stale weather cache to verify auto-migration
             context.add_init_script(
-                """() => {
+                """(() => {
                     if (!sessionStorage.getItem('seeded_legacy_once')) {
                         sessionStorage.setItem('seeded_legacy_once', '1');
                         localStorage.setItem('family_dashboard_state_v1', JSON.stringify({
@@ -319,6 +364,7 @@ def test_browser_child_lock_touch_holds_and_theme_persistence(tmp_path: Path) ->
                             lastStampedDate: '2026-11-18',
                             location: { id: 'seoul', name: '서울 중구', lat: 37.5665, lon: 126.978 }
                         }));
+                        sessionStorage.setItem('test-original-v1', localStorage.getItem('family_dashboard_state_v1'));
                         localStorage.setItem('family_dashboard_weather_cache_v1', JSON.stringify({
                             locationId: 'seoul',
                             tempC: -99,
@@ -332,7 +378,7 @@ def test_browser_child_lock_touch_holds_and_theme_persistence(tmp_path: Path) ->
                             offline: false
                         }));
                     }
-                }"""
+                })()"""
             )
             page = context.new_page()
             page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
@@ -374,7 +420,8 @@ def test_browser_child_lock_touch_holds_and_theme_persistence(tmp_path: Path) ->
             card1 = cards.nth(1)
             expect(card0).to_have_class(re.compile(r"\bis-active\b"))
             assert float(card0.evaluate("el => getComputedStyle(el).opacity")) == 1.0
-            assert float(card1.evaluate("el => getComputedStyle(el).opacity")) < 0.6
+            assert float(card1.evaluate("el => getComputedStyle(el).opacity")) == 1.0
+            assert float(card1.locator(".step-art").evaluate("el => getComputedStyle(el).opacity")) < 0.6
 
             # 1. Child lock: locked cards 2..4 have pointer-events: none and ignore taps
             for idx in (1, 2, 3):
@@ -390,7 +437,7 @@ def test_browser_child_lock_touch_holds_and_theme_persistence(tmp_path: Path) ->
 
             # 2. Tap active step 1 CTA -> step 1 becomes done, step 2 becomes active
             with page.expect_response(
-                lambda r: r.url.endswith("/api/state") and r.request.method == "POST" and r.status == 200
+                lambda r: r.url.endswith("/api/v2/state") and r.request.method == "POST" and r.status == 200
             ):
                 card0.locator(".stamp-cta-btn").click()
 
@@ -443,7 +490,8 @@ def test_browser_child_lock_touch_holds_and_theme_persistence(tmp_path: Path) ->
 
             # Batch ZIP import (1 babyshark, 2 pororo; poster PNG skipped)
             page.locator("#input-batch-media").set_input_files(str(zip_path))
-            expect(page.locator("#media-pool-status")).to_contain_text("아기상어 1개 · 뽀로로 2개", timeout=5000)
+            expect(page.locator("#media-pool-status")).to_have_text("3개 저장 · 미분류 2개", timeout=5000)
+            _expect_pool_counts(page, [1, 0, 0, 0])
 
             # Direct slot multi-file upload (arbitrary filename without step keyword)
             page.locator('input[data-pool-step="step2"]').set_input_files(str(slot_png_path))
@@ -457,21 +505,23 @@ def test_browser_child_lock_touch_holds_and_theme_persistence(tmp_path: Path) ->
             page.locator('input[data-pool-step="step1"]').set_input_files(
                 {"name": "second_breakfast.gif", "mimeType": "image/gif", "buffer": TINY_GIF_BYTES}
             )
-            expect(page.locator(".media-pool-count").first).to_have_text("2개")
-            selected = page.locator(".media-pool-sample").first
-            previous = selected.inner_text()
+            _expect_pool_counts(page, [2, 1, 0, 0])
+            before_reroll = _read_v2_document(page)
+            day = page.evaluate("new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Seoul'}).format(new Date())")
+            previous = before_reroll["days"][day]["morning"]["mediaSelectionByTheme"]["babyshark"]["step1"]
             page.locator("#btn-reroll-media").click()
-            assert selected.inner_text() != previous
+            rerolled = _read_v2_document(page, after_revision=before_reroll["revision"])
+            assert rerolled["days"][day]["morning"]["mediaSelectionByTheme"]["babyshark"]["step1"] != previous
 
             with page.expect_response(
-                lambda r: r.url.endswith("/api/state") and r.request.method == "POST" and r.status == 200
+                lambda r: r.url.endswith("/api/v2/state") and r.request.method == "POST" and r.status == 200
             ):
                 page.locator('input[data-custom-slot="step1"]').set_input_files(str(slot_png_path))
             page.locator("#btn-reroll-media").click()
             expect(page.locator("#media-pool-status")).to_contain_text("섹션 6 고정 그림")
             expect(card0.locator(".step-art img")).to_have_attribute("src", re.compile(r"^data:image/png"))
             with page.expect_response(
-                lambda r: r.url.endswith("/api/state") and r.request.method == "POST" and r.status == 200
+                lambda r: r.url.endswith("/api/v2/state") and r.request.method == "POST" and r.status == 200
             ):
                 page.locator('[data-reset-custom-slot="step1"]').click()
 
@@ -479,7 +529,7 @@ def test_browser_child_lock_touch_holds_and_theme_persistence(tmp_path: Path) ->
             empty_mime_gif = tmp_path / "direct_slot.gif"
             empty_mime_gif.write_bytes(TINY_GIF_BYTES)
             with page.expect_response(
-                lambda r: r.url.endswith("/api/state") and r.request.method == "POST" and r.status == 200
+                lambda r: r.url.endswith("/api/v2/state") and r.request.method == "POST" and r.status == 200
             ):
                 page.locator('input[data-custom-slot="mascot"]').set_input_files(
                     {
@@ -488,9 +538,7 @@ def test_browser_child_lock_touch_holds_and_theme_persistence(tmp_path: Path) ->
                         "buffer": TINY_GIF_BYTES,
                     }
                 )
-            saved_mascot = page.evaluate(
-                "() => JSON.parse(localStorage.getItem('family_dashboard_state_v1')).customImages.mascot"
-            )
+            saved_mascot = _read_v2_document(page)["preferences"]["customImages"]["mascot"]
             assert saved_mascot.startswith("data:image/gif;base64,"), saved_mascot
 
             # Close dialog via fresh backdrop pointer press (control check)
@@ -508,30 +556,31 @@ def test_browser_child_lock_touch_holds_and_theme_persistence(tmp_path: Path) ->
             )
             expect(dialog).not_to_have_attribute("open", "")
 
-            # Verify babyshark step1 & step2 render blob: URLs, and stamping step1 keeps step2 URL fixed
+            # The completed GIF gets a poster. The queued static PNG keeps the same URL when activated.
             card0_img = card0.locator(".step-art img")
             card1_img = card1.locator(".step-art img")
             expect(card0_img).to_have_attribute("src", re.compile(r"^blob:"))
             expect(card1_img).to_have_attribute("src", re.compile(r"^blob:"))
-            card1_blob_before = card1_img.get_attribute("src")
+            second_url = card1_img.get_attribute("src")
 
             with page.expect_response(
-                lambda r: r.url.endswith("/api/state") and r.request.method == "POST" and r.status == 200
+                lambda r: r.url.endswith("/api/v2/state") and r.request.method == "POST" and r.status == 200
             ):
                 card0.locator(".stamp-cta-btn").click()
 
             expect(card0).to_have_class(re.compile(r"\bis-done\b"))
-            assert card1_img.get_attribute("src") == card1_blob_before
+            expect(card0_img).to_have_attribute("src", re.compile(r"^data:image/png;"))
+            expect(card1_img).to_have_attribute("src", second_url)
 
             # Re-open parent settings, switch theme to pororo, verify pool switches & persists across reload
             _open_parent_dialog_by_touch(page)
             with page.expect_response(
-                lambda r: r.url.endswith("/api/state") and r.request.method == "POST" and r.status == 200
+                lambda r: r.url.endswith("/api/v2/state") and r.request.method == "POST" and r.status == 200
             ):
                 dialog.locator('[data-theme-choice="pororo"]').click()
             expect(page.locator("html")).to_have_attribute("data-theme", "pororo")
             expect(page.locator("#media-pool-theme-label")).to_contain_text("뽀로로")
-            expect(card0_img).to_have_attribute("src", re.compile(r"^blob:"))
+            expect(card0_img).to_have_attribute("src", re.compile(r"^data:image/png;"))
             expect(card1_img).to_have_attribute("src", re.compile(r"^blob:"))
             expect(cards.nth(2).locator(".step-art svg")).to_have_count(1)
 
@@ -541,8 +590,19 @@ def test_browser_child_lock_touch_holds_and_theme_persistence(tmp_path: Path) ->
             page.reload(wait_until="domcontentloaded")
             expect(page.locator("html")).to_have_attribute("data-theme", "pororo")
             expect(page.locator("#weather-cond")).not_to_contain_text("상일동")
-            expect(cards.nth(0).locator(".step-art img")).to_have_attribute("src", re.compile(r"^blob:"), timeout=5000)
+            expect(cards.nth(0).locator(".step-art img")).to_have_attribute("src", re.compile(r"^data:image/png;"), timeout=5000)
             expect(cards.nth(1).locator(".step-art img")).to_have_attribute("src", re.compile(r"^blob:"), timeout=5000)
+            raw_v1 = page.evaluate("localStorage.getItem('family_dashboard_state_v1')")
+            assert raw_v1 == page.evaluate("sessionStorage.getItem('test-original-v1')")
+            assert _read_v2_document(page, "legacy-v1-backup")["rawState"] == raw_v1
+            legacy = json.loads(raw_v1)
+            assert legacy["childName"] == "우리 딸"
+            assert legacy["location"]["id"] == "seoul"
+            assert legacy["stepsCompleted"] == [False] * 4
+            assert legacy["lastStampedDate"] == "2026-11-18"
+            current = _read_v2_document(page)
+            assert current["preferences"]["childName"] == "친구야"
+            assert current["preferences"]["location"]["id"] == "gangdong-sangil"
 
             context.close()
             browser.close()
@@ -576,7 +636,7 @@ def test_browser_broken_image_falls_back_to_svg(tmp_path: Path) -> None:
                 service_workers="block",
             )
             context.add_init_script(
-                """() => {
+                """(() => {
                     localStorage.setItem('family_dashboard_state_v1', JSON.stringify({
                         theme: 'babyshark',
                         stepsCompleted: [false, false, false, false],
@@ -590,7 +650,7 @@ def test_browser_broken_image_falls_back_to_svg(tmp_path: Path) -> None:
                             step4: null
                         }
                     }));
-                }"""
+                })()"""
             )
             page = context.new_page()
             page.route("**/*open-meteo.com/**", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(MOCK_FORECAST_JSON)))
@@ -647,13 +707,13 @@ def test_browser_theme_mascots_and_generated_stamp(tmp_path: Path) -> None:
 
             # 1. Register common mascot first + babyshark-specific mascot
             with page.expect_response(
-                lambda r: r.url.endswith("/api/state") and r.request.method == "POST" and r.status == 200
+                lambda r: r.url.endswith("/api/v2/state") and r.request.method == "POST" and r.status == 200
             ):
                 page.locator('input[data-custom-slot="mascot"]').set_input_files(
                     {"name": "common.png", "mimeType": "image/png", "buffer": TINY_PNG_BYTES}
                 )
             with page.expect_response(
-                lambda r: r.url.endswith("/api/state") and r.request.method == "POST" and r.status == 200
+                lambda r: r.url.endswith("/api/v2/state") and r.request.method == "POST" and r.status == 200
             ):
                 page.locator('input[data-custom-slot="mascot_babyshark"]').set_input_files(
                     {"name": "shark.gif", "mimeType": "image/gif", "buffer": TINY_GIF_BYTES}
@@ -669,7 +729,7 @@ def test_browser_theme_mascots_and_generated_stamp(tmp_path: Path) -> None:
             # The clock uses the built-in Pororo until a theme-specific mascot is uploaded.
             dialog = page.locator("#parent-dialog")
             with page.expect_response(
-                lambda r: r.url.endswith("/api/state") and r.request.method == "POST" and r.status == 200
+                lambda r: r.url.endswith("/api/v2/state") and r.request.method == "POST" and r.status == 200
             ):
                 dialog.locator('[data-theme-choice="pororo"]').click()
             expect(page.locator('#header-mascot svg circle[stroke="#ff7043"]')).to_have_count(2)
@@ -677,7 +737,7 @@ def test_browser_theme_mascots_and_generated_stamp(tmp_path: Path) -> None:
 
             # Register the Pororo mascot for all three theme-specific slots.
             with page.expect_response(
-                lambda r: r.url.endswith("/api/state") and r.request.method == "POST" and r.status == 200
+                lambda r: r.url.endswith("/api/v2/state") and r.request.method == "POST" and r.status == 200
             ):
                 page.locator('input[data-custom-slot="mascot_pororo"]').set_input_files(
                     {"name": "pororo.png", "mimeType": "image/png", "buffer": TINY_PNG_BYTES}
@@ -691,13 +751,11 @@ def test_browser_theme_mascots_and_generated_stamp(tmp_path: Path) -> None:
 
             # Reset babyshark-specific slot -> pororo-specific & common mascot stay preserved
             with page.expect_response(
-                lambda r: r.url.endswith("/api/state") and r.request.method == "POST" and r.status == 200
+                lambda r: r.url.endswith("/api/v2/state") and r.request.method == "POST" and r.status == 200
             ):
                 page.locator('button[data-reset-custom-slot="mascot_babyshark"]').click()
 
-            stored_imgs = page.evaluate(
-                "() => JSON.parse(localStorage.getItem('family_dashboard_state_v1')).customImages"
-            )
+            stored_imgs = _read_v2_document(page)["preferences"]["customImages"]
             assert stored_imgs["mascot_babyshark"] is None
             assert stored_imgs["mascot_pororo"].startswith("data:image/png;")
             assert stored_imgs["mascot"].startswith("data:image/png;")
@@ -708,7 +766,7 @@ def test_browser_theme_mascots_and_generated_stamp(tmp_path: Path) -> None:
 
             # 3. Stamp card 1 -> generated stamp badge frames the theme mascot PNG
             with page.expect_response(
-                lambda r: r.url.endswith("/api/state") and r.request.method == "POST" and r.status == 200
+                lambda r: r.url.endswith("/api/v2/state") and r.request.method == "POST" and r.status == 200
             ):
                 page.locator(".step-card").nth(0).locator(".stamp-cta-btn").click()
 
@@ -736,6 +794,223 @@ def test_browser_theme_mascots_and_generated_stamp(tmp_path: Path) -> None:
     assert page_errors == [], f"Unexpected browser page errors: {page_errors}"
 
 
+@pytest.mark.parametrize(
+    ("theme", "theme_name", "theme_color", "stamp_title", "entries"),
+    [
+        (
+            "tayo", "타요 친구들", "#0755ba", "출발 도장!",
+            ("타요/01_아침먹기/a.gif", "로기/02_세수양치/b.gif", "Lani/03_dress/c.gif", "Gani/04_bag/d.gif"),
+        ),
+        (
+            "numberblocks", "넘버블록스", "#a92342", "숫자 도장!",
+            (
+                "numberblocks/01_아침먹기/a.gif", "넘버 블록스/02_세수양치/b.gif",
+                "Number-Blocks/03_dress/c.gif", "number_blocks/04_bag/d.gif",
+            ),
+        ),
+    ],
+)
+def test_theme_png_and_zip_on_tablet_and_offline(
+    tmp_path: Path, theme: str, theme_name: str, theme_color: str, stamp_title: str, entries: tuple[str, ...]
+) -> None:
+    root = Path(__file__).resolve().parents[1]
+    zip_path = tmp_path / f"{theme}_morning.zip"
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name in entries:
+            archive.writestr(name, TINY_GIF_BYTES)
+    broken_zip = tmp_path / f"{theme}_broken_image.zip"
+    with zipfile.ZipFile(broken_zip, "w") as archive:
+        archive.writestr(entries[0], b"invalid GIF")
+
+    shared_png = "data:image/png;base64," + base64.b64encode(TINY_PNG_BYTES).decode()
+    srv = start_server(root / "web", store={"items": []}, state_file=tmp_path / "state.json", port=0)
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            context = browser.new_context(
+                viewport={"width": 1280, "height": 800}, has_touch=True, timezone_id="Asia/Seoul"
+            )
+            seed = {"customImages": {"step1": shared_png, "stamp": shared_png}}
+            context.add_init_script(
+                f"if (!localStorage.getItem('family_dashboard_state_v1')) "
+                f"localStorage.setItem('family_dashboard_state_v1', JSON.stringify({json.dumps(seed)}));"
+            )
+            page = context.new_page()
+            page.route("https://**/*", lambda route: route.abort())
+            page.goto(f"http://127.0.0.1:{srv.server_port}/")
+            page.wait_for_function("navigator.serviceWorker.controller !== null")
+            assert _read_v2_document(page)["preferences"]["customImages"]["step1"] == shared_png
+            original_v1 = page.evaluate("localStorage.getItem('family_dashboard_state_v1')")
+            assert _read_v2_document(page, "legacy-v1-backup")["rawState"] == original_v1
+            page.reload()
+            _open_parent_dialog_by_touch(page)
+            dialog = page.locator("#parent-dialog")
+            batch_input = page.locator("#input-batch-media")
+            # ZIP paths assign the GIFs to their own theme even while another theme is active.
+            batch_input.set_input_files(zip_path)
+            expect(page.locator("#media-pool-status")).to_have_text("4개 저장 · 미분류 0개")
+            _expect_pool_counts(page, [0] * 4)
+            theme_button = dialog.locator(f'[data-theme-choice="{theme}"]')
+            theme_button.click()
+            expect(theme_button).to_have_attribute("aria-pressed", "true")
+            expect(page.locator('meta[name="theme-color"]')).to_have_attribute("content", theme_color)
+            _expect_pool_counts(page, [1] * 4)
+            expect(page.locator("#header-mascot svg")).to_have_count(1)
+
+            mascot = page.locator(f'input[data-custom-slot="mascot_{theme}"]')
+            with page.expect_response(
+                lambda r: r.url.endswith("/api/v2/state") and r.request.method == "POST" and r.status == 200
+            ):
+                mascot.set_input_files({"name": f"{theme}.png", "mimeType": "image/png", "buffer": TINY_PNG_BYTES})
+            mascot_img = page.locator("#header-mascot img")
+            expect(mascot_img).to_have_attribute("alt", theme_name)
+            uploaded_url = mascot_img.get_attribute("src")
+            assert uploaded_url.startswith("data:image/png;")
+            mascot.set_input_files({"name": "broken.png", "mimeType": "image/png", "buffer": b"invalid PNG"})
+            expect(page.locator("#save-status-note")).to_have_text("이미지 디코딩에 실패했습니다.")
+            expect(mascot_img).to_have_attribute("src", uploaded_url)
+
+            images = page.locator(".step-art img")
+            expect(images.first).to_have_attribute("src", re.compile(r"^blob:"))
+            batch_input.set_input_files(broken_zip)
+            expect(images.first).to_have_attribute("src", shared_png)
+            batch_input.set_input_files(zip_path)
+            expect(images.first).to_have_attribute("src", re.compile(r"^blob:"))
+            expect(page.locator("#track-mascot img")).to_have_attribute("src", uploaded_url)
+            expect(page.locator(".step-card.is-active .mini-mascot img")).to_have_attribute("src", uploaded_url)
+            dialog.locator('[data-theme-choice="pororo"]').click()
+            expect(images.first).to_have_attribute("src", shared_png)
+            _expect_pool_counts(page, [0] * 4)
+            theme_button.click()
+            page.locator("#btn-save-close").click()
+            expect(dialog).to_be_hidden()
+
+            for width, height in ((1280, 800), (800, 1280)):
+                page.set_viewport_size({"width": width, "height": height})
+                for target in (page.locator("#parent-lock-btn"), page.locator(".stamp-cta-btn")):
+                    expect(target).to_be_in_viewport(ratio=0.999)
+                page.locator("#clock-expand").press("Enter")
+                clock = page.locator("#clock-dialog")
+                expect(clock).to_be_visible()
+                page.wait_for_function("document.fullscreenElement === document.documentElement")
+                expect(clock.locator("#header-mascot img")).to_have_attribute("src", uploaded_url)
+                expect(clock.locator(".clock-number")).to_have_count(12)
+                expect(page.locator("#clock-close")).to_be_in_viewport(ratio=0.999)
+                page.locator("#clock-close").tap()
+                expect(clock).to_be_hidden()
+                page.wait_for_function("document.fullscreenElement === null")
+
+            page.locator(".stamp-cta-btn").tap()
+            expect(page.locator(".step-card.is-done .stamp-generated img")).to_have_attribute("src", uploaded_url)
+            expect(page.locator(".step-card.is-done .stamp-generated-banner")).to_have_text(stamp_title)
+            context.set_offline(True)
+            response = page.reload()
+            assert response.from_service_worker
+            expect(page.locator("html")).to_have_attribute("data-theme", theme)
+            expect(mascot_img).to_have_attribute("src", uploaded_url)
+            expect(page.locator(".step-card.is-done .stamp-generated img")).to_have_attribute("src", uploaded_url)
+            expect(images).to_have_count(4)
+            page.wait_for_function(
+                """() => {
+                    const images = [...document.querySelectorAll(".step-art img")];
+                    return images.length === 4 && images.every(image => image.naturalWidth > 0 &&
+                        image.src.startsWith(image.closest(".is-active") ? "blob:" : "data:image/png;"));
+                }"""
+            )
+            done_card = page.locator(".step-card.is-done")
+            box = done_card.locator(".undo-hold-btn").bounding_box()
+            assert box is not None
+            page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+            page.mouse.down()
+            expect(done_card).to_have_count(0, timeout=3000)
+            page.mouse.up()
+            expect(done_card).to_have_count(0)
+            page.emulate_media(reduced_motion="reduce")
+            # FEAT-004 §7.3 keeps the selected theme artwork as a still frame.
+            # Compare decoded pixels with the uploaded GIF, not a generic PNG/SVG fallback.
+            reference = "data:image/gif;base64," + base64.b64encode(TINY_GIF_BYTES).decode()
+            pixels = """async image => {
+                await image.decode();
+                const canvas = document.createElement('canvas');
+                canvas.width = image.naturalWidth;
+                canvas.height = image.naturalHeight;
+                const context = canvas.getContext('2d');
+                context.drawImage(image, 0, 0);
+                return {width: canvas.width, height: canvas.height,
+                    pixels: [...context.getImageData(0, 0, canvas.width, canvas.height).data]};
+            }"""
+            expected_frame = page.evaluate(
+                f"async uri => {{ const image = new Image(); image.src = uri; return ({pixels})(image); }}",
+                reference,
+            )
+            expect(images).to_have_count(4)
+            for image in images.all():
+                expect(image).to_have_attribute("src", re.compile(r"^data:image/png;"))
+                assert image.evaluate(pixels) == expected_frame
+            expect(page.locator(".step-art svg")).to_have_count(0)
+            assert page.evaluate("localStorage.getItem('family_dashboard_state_v1')") == original_v1
+            context.close()
+            browser.close()
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        thread.join(timeout=3)
+
+
+@pytest.mark.parametrize("timezone_id", ["Asia/Seoul", "UTC"])
+def test_morning_kst_midnight_preserves_open_run_and_starts_new_document(tmp_path: Path, timezone_id: str) -> None:
+    root = Path(__file__).resolve().parents[1]
+    server = start_server(root / "web", {}, state_file=tmp_path / "state.json", port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/"
+    before = datetime(2026, 12, 2, 14, 59, 58, tzinfo=timezone.utc)
+    after = datetime(2026, 12, 2, 15, 0, 2, tzinfo=timezone.utc)
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            context = browser.new_context(timezone_id=timezone_id, has_touch=True, service_workers="block")
+            context.route("https://**/*", lambda route: route.abort())
+            page = context.new_page()
+            page.clock.install(time=before - timedelta(seconds=1))
+            page.clock.pause_at(before)
+            page.goto(url, wait_until="domcontentloaded")
+            expect(page.locator("#dashboard-shell")).to_have_attribute("data-routine-id", "morning")
+            page.locator(".stamp-cta-btn").tap()
+            expect(page.locator(".step-card.is-done")).to_have_count(1)
+            assert _read_v2_document(page)["days"]["2026-12-02"]["morning"]["doneOrder"] == ["step1"]
+
+            page.clock.set_fixed_time(after)
+            page.clock.run_for(1100)
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator(".step-card.is-done")).to_have_count(1)
+            page.locator(".stamp-cta-btn").tap()
+            expect(page.locator(".step-card.is-done")).to_have_count(2)
+            old_run = _read_v2_document(page)["days"]["2026-12-02"]["morning"]
+            assert old_run["doneOrder"] == ["step1", "step2"]
+            page.close()
+
+            page = context.new_page()
+            page.clock.install(time=after)
+            page.goto(url, wait_until="domcontentloaded")
+            expect(page.locator("#dashboard-shell")).to_have_attribute("data-routine-id", "morning")
+            expect(page.locator(".step-card.is-done")).to_have_count(0)
+            expect(page.locator(".step-card").first).to_have_attribute("aria-current", "step")
+            document = _read_v2_document(page)
+            assert document["days"]["2026-12-02"]["morning"] == old_run
+            new_run = document["days"]["2026-12-03"]["morning"]
+            assert new_run["steps"] == dict.fromkeys(("step1", "step2", "step3", "step4"), "pending")
+            assert new_run["doneOrder"] == [] and new_run["finaleClaimed"] is False
+            context.close()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
 def test_stamp_feedback_timing_preferences_and_offline(tmp_path: Path) -> None:
     root = Path(__file__).resolve().parents[1]
     server = start_server(root / "web", {}, state_file=tmp_path / "state.json", port=0)
@@ -758,11 +1033,11 @@ def test_stamp_feedback_timing_preferences_and_offline(tmp_path: Path) -> None:
                 speechSynthesis.speak = () => { speechCount += 1; };
                 const originalStart = AudioBufferSourceNode.prototype.start;
                 const originalStop = AudioBufferSourceNode.prototype.stop;
-                AudioBufferSourceNode.prototype.start = function (when) {
-                    originalStart.call(this, when);
+                AudioBufferSourceNode.prototype.start = function (when, offset, duration) {
+                    originalStart.apply(this, arguments);
                     audioStarts.push({
                         ms: Math.round(this.buffer.duration * 1000),
-                        when,
+                        when, offset, duration,
                         running: this.context.state === "running",
                     });
                 };
@@ -799,9 +1074,21 @@ def test_stamp_feedback_timing_preferences_and_offline(tmp_path: Path) -> None:
             # The first real tap is tested after a cold offline restart below.
             progress(1)
             expect(page.locator(".step-card").nth(1)).to_have_attribute("aria-current", "step")
+            expect(page.locator(".next-step-cue .step-art")).to_have_css("animation-name", "action-entrance")
             expect(page.locator("#track-mascot > .swim-forward")).to_have_css("animation-name", "swim-forward")
             expect(page.locator(".final-celebration")).to_have_count(0)
-            expect(page.locator(".burst-particle")).to_have_count(0)
+            expect(page.locator(".just-stamped .stamp-overlay")).to_have_css("animation-name", "stamp-land")
+            assert page.locator(".just-stamped .stamp-badge-inner").evaluate(
+                """element => getComputedStyle(element, "::after").animationName"""
+            ) == "stamp-sparkle"
+            assert page.locator(".just-stamped .stamp-badge-inner").evaluate(
+                """element => getComputedStyle(element, "::before").animationName"""
+            ) == "stamp-ring"
+            assert page.locator(".just-stamped .stamp-overlay").evaluate("""element => {
+                const landing = element.getAnimations().find(animation => animation.animationName === "stamp-land");
+                return landing.effect.getKeyframes().map(frame => Math.abs(new DOMMatrix(frame.transform).a))
+                    .some(scale => scale > 1.5);
+            }""")
             expect(page.locator(".step-card").first.locator(".step-num-badge")).to_have_text("✓")
 
             page.close()
@@ -816,19 +1103,55 @@ def test_stamp_feedback_timing_preferences_and_offline(tmp_path: Path) -> None:
             }""")
             page.locator(".stamp-cta-btn").tap()
             progress(2)
-            audio([120])
+            audio([315])
             assert page.evaluate("speechCount") == 0
 
             page.wait_for_timeout(330)
             page.locator(".stamp-cta-btn").tap()
             progress(3)
-            audio([120, 120])
+            audio([315, 315])
             page.wait_for_timeout(330)
+            page.evaluate("""() => {
+                window.waveStarts = [];
+                window.waveOverlap = false;
+                window.waveSamplingDone = false;
+                document.addEventListener("animationstart", event => {
+                    if (event.animationName !== "stamp-wave") return;
+                    const cards = [...document.querySelectorAll(".step-card")];
+                    waveStarts.push(cards.indexOf(event.target.closest(".step-card")) + 1);
+                    if (waveStarts.length !== 1) return;
+                    const start = performance.now();
+                    function sample(now) {
+                        const airborne = cards.filter(card => {
+                            const transform = getComputedStyle(card.querySelector(".stamp-badge-inner")).transform;
+                            return transform !== "none" && new DOMMatrixReadOnly(transform).m42 < -8;
+                        });
+                        if (airborne.length > 1) waveOverlap = true;
+                        if (now - start < 1035) requestAnimationFrame(sample);
+                        else waveSamplingDone = true;
+                    }
+                    requestAnimationFrame(sample);
+                });
+            }""")
             page.locator(".stamp-cta-btn").tap()
             progress(4)
-            audio([120, 120, 120, 340])
-            assert page.evaluate("audioStarts[3].when - audioStarts[2].when") > 0.12
-            expect(page.locator(".final-celebration")).to_have_count(1)
+            audio([315, 315, 315, 2440])
+            assert page.evaluate("audioStarts[3].when === audioStarts[2].when")
+            waves = page.locator(".final-celebration .stamp-badge-inner")
+            expect(waves).to_have_count(4)
+            assert waves.evaluate_all("""badges => badges.map(badge => {
+                const style = getComputedStyle(badge);
+                return [style.animationName, style.animationDelay];
+            })""") == [
+                ["stamp-wave, stamp-finale", "0.6s, 1.7s"],
+                ["stamp-wave, stamp-finale", "0.865s, 1.7s"],
+                ["stamp-wave, stamp-finale", "1.13s, 1.7s"],
+                ["stamp-wave, stamp-finale", "1.395s, 1.7s"],
+            ]
+            expect(page.locator("#cheer-bubble")).to_have_css("animation-name", "cheer-pop")
+            page.wait_for_function("waveStarts.length === 4 && waveSamplingDone")
+            assert page.evaluate("waveStarts") == [1, 2, 3, 4]
+            assert not page.evaluate("waveOverlap")
             expect(page.locator("#track-mascot > .swim-forward")).to_have_count(0)
             expect(page.locator("#cheer-bubble")).to_contain_text("준비 끝! 이제 출발해요!")
 
@@ -839,7 +1162,7 @@ def test_stamp_feedback_timing_preferences_and_offline(tmp_path: Path) -> None:
             y = box["y"] + box["height"] / 2
             page.touchscreen.tap(x, y)
             progress(4)
-            audio([120, 120, 120, 340])
+            audio([315, 315, 315, 2440])
 
             undo.evaluate("""
                 (button, point) => {
@@ -853,18 +1176,24 @@ def test_stamp_feedback_timing_preferences_and_offline(tmp_path: Path) -> None:
                 }
             """, {"x": x, "y": y})
             progress(3)
-            audio([120, 120, 120, 340, 90])
+            audio([315, 315, 315, 2440, 90])
             expect(page.locator(".just-unstamped")).to_have_count(1)
             page.wait_for_timeout(410)
             page.locator(".stamp-cta-btn").tap()
             progress(4)
-            audio([120, 120, 120, 340, 90, 120])
+            audio([315, 315, 315, 2440, 90, 315, 2440])
+            assert page.evaluate("audioStarts.at(-1).offset + audioStarts.at(-1).duration") == pytest.approx(1.67)
+            expect(page.locator(".stamp-sequence")).to_have_count(4)
+            page.wait_for_function("waveStarts.length === 8")
+            assert page.evaluate("waveStarts.slice(4)") == [1, 2, 3, 4]
             expect(page.locator(".final-celebration")).to_have_count(0)
 
             page.reload(wait_until="domcontentloaded")
             progress(4)
+            expect(page.locator(".final-celebration")).to_have_count(0)
+            expect(page.locator(".stamp-sequence")).to_have_count(0)
             assert page.evaluate("audioStarts.length") == 0
-            assert page.evaluate("JSON.parse(localStorage.getItem('family_dashboard_state_v1')).ttsEnabled") is True
+            assert _read_v2_document(page)["preferences"]["ttsEnabled"] is True
 
             page.emulate_media(reduced_motion="reduce")
             expect(page.locator("html")).to_have_attribute("data-reduced-motion", "")
@@ -872,7 +1201,7 @@ def test_stamp_feedback_timing_preferences_and_offline(tmp_path: Path) -> None:
             page.locator("#chk-sound").uncheck()
             page.locator("#chk-reduce-motion").check()
             page.locator('[data-preview-sound="final"]').click()
-            audio([120, 340])
+            audio([315, 2440])
             assert page.evaluate("speechCount") == 0
 
             page.evaluate("""
@@ -882,19 +1211,29 @@ def test_stamp_feedback_timing_preferences_and_offline(tmp_path: Path) -> None:
                     delete document.visibilityState;
                 }
             """)
-            assert page.evaluate("audioStops.includes(340)")
+            assert page.evaluate("audioStops.includes(2440)")
 
             page.locator("#chk-final-jingle").uncheck()
             page.locator('[data-preview-sound="final"]').click()
-            audio([120, 340, 120])
+            audio([315, 2440, 315])
             progress(4)
             page.locator("#btn-close-dialog").click()
             page.emulate_media(reduced_motion="no-preference")
             expect(page.locator("html")).to_have_attribute("data-reduced-motion", "")
 
-            tomorrow = page.evaluate("Date.now() + 86400000")
+            prior_day = page.evaluate("new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Seoul'}).format(new Date())")
+            # Playwright numeric clock times use seconds; Date.now() uses milliseconds.
+            tomorrow = datetime.fromtimestamp(page.evaluate("Date.now()") / 1000, tz=timezone.utc) + timedelta(days=1)
             page.clock.set_fixed_time(tomorrow)
-            page.reload(wait_until="domcontentloaded")
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            # An open document owns its original run even after the Seoul date changes.
+            progress(4)
+            assert _read_v2_document(page)["days"][prior_day]["morning"]["doneOrder"] == ["step1", "step2", "step3", "step4"]
+            page.close()
+            page = context.new_page()
+            page.clock.install(time=tomorrow)
+            page.goto(url, wait_until="domcontentloaded")
+            waves = page.locator(".final-celebration .stamp-badge-inner")
             progress(0)
             expect(page.locator("html")).to_have_attribute("data-reduced-motion", "")
             for completed in range(1, 5):
@@ -906,9 +1245,10 @@ def test_stamp_feedback_timing_preferences_and_offline(tmp_path: Path) -> None:
             assert page.evaluate("audioStarts.length") == 0
             expect(page.locator(".step-card.is-done")).to_have_count(4)
             expect(page.locator("#cheer-bubble")).to_contain_text("이제 출발해요!")
-            assert page.locator(".final-celebration .stamp-overlay").evaluate(
-                """element => getComputedStyle(element, "::after").animationName"""
-            ) == "none"
+            assert waves.evaluate_all("""badges => badges.map(badge => [
+                getComputedStyle(badge).animationName, getComputedStyle(badge, "::after").animationName
+            ])""") == [["none", "none"]] * 4
+            expect(page.locator(".just-stamped .stamp-overlay")).to_have_css("animation-name", "none")
             context.close()
             browser.close()
     finally:

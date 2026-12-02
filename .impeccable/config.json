@@ -1,0 +1,26 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "dark-glow",
+        "value": "*",
+        "files": [
+          "web/index.html"
+        ],
+        "createdAt": "2026-12-02T06:01:42.426Z",
+        "reason": "검수 판정: docs/system/DESIGN.md의 활성 단계 발광은 아이에게 현재 행동을 알리는 표시다. 네 테마의 보드는 밝은 배경이며 #875500은 아기상어 그림자의 16% 색이다."
+      },
+      {
+        "rule": "radial-halo",
+        "value": "*",
+        "files": [
+          "web/index.html"
+        ],
+        "createdAt": "2026-12-02T06:01:42.600Z",
+        "reason": "검수 판정: web/styles.css의 #ff8457 원은 도장에만 붙는 13px 색종이다. 460ms로 끝나고 동작 줄이기를 켜면 생략한다."
+      }
+    ]
+  }
+}

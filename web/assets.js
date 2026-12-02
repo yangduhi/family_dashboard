@@ -12,8 +12,6 @@ export const FIXED_LOCATION = Object.freeze({
   lon: 127.1654,
 });
 
-export const LOCATIONS = [FIXED_LOCATION];
-
 export const DAYCARE_SVG = `
 <svg viewBox="0 0 116 96" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
   <!-- Soft rainbow behind daycare -->
@@ -281,11 +279,59 @@ const PORORO_STAMP_SVG = `
   <text x="90" y="140" text-anchor="middle" font-size="20" font-weight="700" fill="#ffffff">대장 도장 쾅!</text>
 </svg>`;
 
+const TAYO_BUS_SVG = `
+<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <rect x="18" y="23" width="84" height="67" rx="17" fill="#0755ba" stroke="#10365e" stroke-width="4"/>
+  <rect x="29" y="33" width="62" height="28" rx="6" fill="#e7f2ff"/>
+  <path d="M60 35v24" stroke="#0755ba" stroke-width="4"/>
+  <path d="M22 69h76" stroke="#b6d4ff" stroke-width="5"/>
+  <rect x="28" y="77" width="15" height="7" rx="3.5" fill="#ffdc67"/>
+  <rect x="77" y="77" width="15" height="7" rx="3.5" fill="#ffdc67"/>
+  <rect x="28" y="87" width="17" height="12" rx="4" fill="#10365e"/>
+  <rect x="75" y="87" width="17" height="12" rx="4" fill="#10365e"/>
+</svg>`;
+
+const TAYO_STAMP_SVG = `
+<svg viewBox="0 0 180 180" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <circle cx="90" cy="90" r="82" fill="#e7f2ff" stroke="#0755ba" stroke-width="7"/>
+  <circle cx="90" cy="90" r="71" fill="none" stroke="#417bc4" stroke-width="3.5" stroke-dasharray="9 6"/>
+  <g transform="translate(36, 15) scale(.9)">${TAYO_BUS_SVG}</g>
+  <rect x="24" y="118" width="132" height="34" rx="17" fill="#0755ba" stroke="#fff" stroke-width="3"/>
+  <text x="90" y="141" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">출발 도장!</text>
+</svg>`;
+
+const NUMBERBLOCKS_TILES_SVG = `
+  <rect x="12" y="12" width="44" height="44" rx="9" fill="#b92846"/>
+  <rect x="64" y="12" width="44" height="44" rx="9" fill="#ffcd57"/>
+  <rect x="12" y="64" width="44" height="44" rx="9" fill="#176949"/>
+  <rect x="64" y="64" width="44" height="44" rx="9" fill="#3557af"/>
+  <g font-family="sans-serif" font-size="30" font-weight="700" text-anchor="middle" fill="#fff">
+    <text x="34" y="45">1</text>
+    <text x="86" y="45" fill="#3e290f">2</text>
+    <text x="34" y="97">3</text>
+    <text x="86" y="97">4</text>
+  </g>`;
+
+const NUMBERBLOCKS_MASCOT_SVG = `
+<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  ${NUMBERBLOCKS_TILES_SVG}
+</svg>`;
+
+const NUMBERBLOCKS_STAMP_SVG = `
+<svg viewBox="0 0 180 180" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <circle cx="90" cy="90" r="82" fill="#fff5e6" stroke="#a92342" stroke-width="7"/>
+  <circle cx="90" cy="90" r="71" fill="none" stroke="#b92846" stroke-width="3.5" stroke-dasharray="7 6"/>
+  <g transform="translate(36, 16) scale(.9)">${NUMBERBLOCKS_TILES_SVG}</g>
+  <rect x="21" y="118" width="138" height="34" rx="17" fill="#a92342" stroke="#fff" stroke-width="3"/>
+  <text x="90" y="141" text-anchor="middle" font-size="19" font-weight="700" fill="#fff">숫자 도장!</text>
+</svg>`;
+
 export const THEMES = {
   babyshark: {
     id: "babyshark",
     name: "아기상어",
     badge: "🦈 아기상어",
+    themeColor: "#ffeb3b",
     mascotSvg: BABYSHARK_MASCOT_SVG,
     stampSvg: BABYSHARK_STAMP_SVG,
     stampTitle: "참 잘했어요! 쾅!",
@@ -294,8 +340,29 @@ export const THEMES = {
     id: "pororo",
     name: "뽀로로",
     badge: "🐧 뽀로로",
+    themeColor: "#1e88e5",
     mascotSvg: PORORO_MASCOT_SVG,
     stampSvg: PORORO_STAMP_SVG,
     stampTitle: "대장 도장 쾅!",
+  },
+  tayo: {
+    id: "tayo",
+    name: "타요 친구들",
+    badge: "🚌 타요 친구들",
+    themeColor: "#0755ba",
+    mascotSvg: TAYO_BUS_SVG,
+    stampSvg: TAYO_STAMP_SVG,
+    stampTitle: "출발 도장!",
+    preferThemeMedia: true,
+  },
+  numberblocks: {
+    id: "numberblocks",
+    name: "넘버블록스",
+    badge: "🔢 넘버블록스",
+    themeColor: "#a92342",
+    mascotSvg: NUMBERBLOCKS_MASCOT_SVG,
+    stampSvg: NUMBERBLOCKS_STAMP_SVG,
+    stampTitle: "숫자 도장!",
+    preferThemeMedia: true,
   },
 };

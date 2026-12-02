@@ -1,0 +1,53 @@
+.routine-mode-tabs { display: flex; gap: 8px; padding: 8px 20px; flex: none; border-block-end: 1px solid var(--card-border); }
+.routine-mode-tabs [role="tab"] { flex: 1; min-block-size: 48px; border: 3px solid var(--card-border); border-radius: 12px; background: var(--card-bg, Canvas); color: inherit; font: inherit; font-weight: 700; }
+.routine-mode-tabs [aria-selected="true"] { border-color: var(--ink-main); }
+#parent-dialog [hidden] { display: none !important; }
+#parent-dialog [role="tabpanel"] { min-inline-size: 0; }
+.routine-image-preview { display: block; inline-size: 100%; block-size: 120px; object-fit: contain; }
+.routine-file-input { position: absolute; inline-size: 1px; block-size: 1px; opacity: 0; }
+#parent-dialog .upload-file-label input { display: block; position: absolute; inline-size: 1px; block-size: 1px; opacity: 0; }
+.upload-file-label:focus-within, .upload-btn-label:focus-within { outline: 3px solid currentColor; outline-offset: 3px; }
+#parent-dialog .dialog-foot { flex-wrap: wrap; }
+#parent-dialog #save-status-note { flex: 1 1 220px; }
+#routine-editor-fields .media-pool-card h4 { margin-block: 0 8px; }
+#routine-editor-fields .status-note { overflow-wrap: anywhere; }
+#parent-dialog .dialog-head, #parent-dialog .dialog-foot { flex: none; }
+#parent-dialog .dialog-body { gap: 14px; padding-block: 14px; }
+#routine-editor-fields { display: flex; flex-direction: column; gap: 10px; }
+#parent-dialog button:not(:disabled), #parent-dialog .upload-file-label, #parent-dialog .upload-btn-label { min-block-size: 44px; min-inline-size: 44px; }
+#parent-dialog .field-label input:not([type="checkbox"]):not([type="file"]) { min-block-size: 44px; }
+#parent-dialog .toggle-check { min-block-size: 44px; min-inline-size: 44px; }
+.routine-editor-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.routine-editor-heading h3 { margin: 0; font-size: 16px; font-weight: 700; }
+#btn-open-routine { min-block-size: 48px; }
+#routine-primary-settings { display: flex; flex-direction: column; gap: 6px; padding-block: 10px; }
+#routine-primary-settings > h3 { display: none; }
+#routine-primary-settings .theme-picker { margin: 0; }
+.routine-child-name { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 0; }
+.routine-child-name input { min-block-size: 40px; }
+#routine-feedback-toggles { margin: 0; min-block-size: 24px; }
+#routine-record-actions { padding: 0; border: 0; background: transparent; gap: 0; }
+#routine-record-actions h3 { display: none; }
+#routine-action-target { margin: 0 0 6px; font-size: 12px; }
+#routine-record-actions > .btn-row { gap: 10px; margin: 0; }
+#coat-actions:not([hidden]) { display: contents; }
+#routine-record-actions .parent-action-btn { min-block-size: 46px; padding: 10px 14px; }
+#routine-action-media .media-pool-head { margin-block-end: 0; }
+#routine-action-media h3 { margin: 0; font-size: 14px; }
+#routine-action-media .media-pool-actions { margin-block-start: 12px; }
+#routine-device-settings { display: flex; flex-direction: column; gap: 12px; }
+#shell-release:empty { display: none; }
+#parent-dialog[data-editor-routine-id="after_school"] .media-pool-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.routine-step-tile { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 6px 10px; align-items: center; padding: 10px; }
+.routine-step-tile .media-pool-card-head { grid-column: 1 / -1; }
+.routine-step-tile .media-pool-card-head h4 { margin: 0 !important; }
+.routine-step-tile .routine-image-preview { inline-size: 40px; block-size: 40px; }
+.routine-step-tile > .status-note { margin: 0; font-size: 12px; }
+.routine-step-tile .routine-tile-fixed { grid-column: 1 / -1; display: flex; flex-flow: row wrap; align-items: center; gap: 6px; border: 0; padding: 0; background: transparent; }
+.routine-tile-fixed h4 { display: none; }
+.routine-collection-actions { grid-column: 1 / -1; flex-wrap: wrap; }
+.routine-step-tile .upload-file-label, .routine-step-tile .clear-img-btn { min-block-size: 44px; display: inline-flex; align-items: center; justify-content: center; }
+@media (max-width: 600px) {
+  #parent-dialog[data-editor-routine-id="after_school"] .media-pool-grid { grid-template-columns: minmax(0, 1fr); }
+  .routine-child-name { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+}

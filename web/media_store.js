@@ -7,7 +7,7 @@ export const MEDIA_DB_NAME = "family_dashboard_media_v1";
 export const MEDIA_DB_VERSION = 1;
 export const MEDIA_STORE_NAME = "mediaPool";
 export const STEP_IDS = Object.freeze(["step1", "step2", "step3", "step4"]);
-export const SUPPORTED_THEMES = Object.freeze(["babyshark", "pororo"]);
+export const SUPPORTED_THEMES = Object.freeze(["babyshark", "pororo", "tayo", "numberblocks"]);
 export const MAX_ZIP_ENTRY_BYTES = 52_428_800; // 50 MB per animation file
 
 const IMAGE_MIME_BY_EXT = Object.freeze({
@@ -69,6 +69,10 @@ export function classifyMediaPath(entryPath, fallbackTheme = "pororo") {
     theme = "babyshark";
   } else if (/뽀로로|pororo|crong|eddy|loopy|petty/i.test(relPath)) {
     theme = "pororo";
+  } else if (/타요|로기|라니|가니|(?:^|[/_.-])(?:tayo|rogi|lani|gani)(?=$|[/_.-])/i.test(relPath)) {
+    theme = "tayo";
+  } else if (/넘버\s*블록스|(?:^|[/_.-])number[ _-]?blocks(?=$|[/_.-])/i.test(relPath)) {
+    theme = "numberblocks";
   }
 
   let step = null;
@@ -344,10 +348,7 @@ export async function putMediaItems(items) {
 }
 
 export async function loadMediaPoolByTheme() {
-  const result = {
-    babyshark: createEmptyMediaBuckets(),
-    pororo: createEmptyMediaBuckets(),
-  };
+  const result = Object.fromEntries(SUPPORTED_THEMES.map((theme) => [theme, createEmptyMediaBuckets()]));
   if (typeof indexedDB === "undefined") return result;
 
   const db = await openMediaDb();

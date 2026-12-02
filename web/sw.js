@@ -1,16 +1,27 @@
 const CACHE_PREFIX = `family-dashboard:${self.registration.scope}:`;
-const CACHE_VERSION = "v19";
+const CACHE_VERSION = "v26";
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 const SHELL_ASSETS = [
   "./",
   "./styles.css",
+  "./after_school.css",
+  "./routine_settings.css",
   "./assets.js",
   "./media_store.js",
+  "./routines.js",
+  "./routine_state.js",
+  "./routine_store.js",
+  "./routine_media.js",
+  "./routine_settings.js",
+  "./routine_weather.js",
+  "./after_school_view.js",
+  "./local_state_sync.js",
   "./app.js",
   "./stamp-audio.js",
   "./audio/stamp.wav",
   "./audio/paper.wav",
   "./audio/ready.wav",
+  "./audio/ready-3.wav",
   "./supplies.js",
   "./kidsnote_app_icon.svg",
   "./fonts/PretendardVariable.woff2",
