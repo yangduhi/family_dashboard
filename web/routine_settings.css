@@ -51,3 +51,7 @@
   #parent-dialog[data-editor-routine-id="after_school"] .media-pool-grid { grid-template-columns: minmax(0, 1fr); }
   .routine-child-name { grid-template-columns: minmax(0, 1fr); gap: 6px; }
 }
+#parent-dialog[data-theme="pororo"] :is(.parent-action-btn, .upload-btn-label).primary {
+  background: var(--tip-ink);
+  border-color: var(--tip-ink);
+}
