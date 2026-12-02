@@ -136,7 +136,6 @@ def _open_shell(browser, size, theme="babyshark"):
     html = (ROOT / "web/index.html").read_text(encoding="utf-8")
     html = re.sub(r"<script\b[^>]*>.*?</script>", "", html, flags=re.S)
     html = re.sub(r'<link\b[^>]*(?:https://|rel="manifest")[^>]*>', "", html)
-    html = html.replace("</head>", '<link rel="stylesheet" href="/after_school.css?release=v26"></head>')
 
     def route(request):
         parsed = urlparse(request.request.url)
@@ -172,6 +171,9 @@ def _open_shell(browser, size, theme="babyshark"):
       weather.update({target,positionKey:'seoul',fetchedAt:now,forecast:{
         daily:{time:['2026-12-02'],weather_code:[1],temperature_2m_min:[4],temperature_2m_max:[12]},
         hourly:{time:['2026-12-02T09:00','2026-12-02T12:00','2026-12-02T15:00','2026-12-02T18:00'],temperature_2m:[6,11,12,8]}}});
+      // Take both mode measurements with the same font metrics.
+      await document.fonts.load('400 16px "Pretendard Offline"');
+      await document.fonts.ready;
     }""", theme)
     return context, page
 
