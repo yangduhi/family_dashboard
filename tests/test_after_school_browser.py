@@ -205,6 +205,7 @@ def test_after_school_play_touches_restore_and_roll_over(browser_and_url):
         expect(long).to_have_attribute("data-count", "0")
         cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
         expect(long).to_have_attribute("data-count", "0")
+        expect(panel.get_by_text("다시 세기", exact=False)).to_have_count(0)
         reset = take_notes(2)
         assert reset[0]["note"] > reset[1]["note"]
 
@@ -357,9 +358,11 @@ def test_child_parent_design_and_restored_order(browser_and_url, theme, size):
         assert page.locator(".play-number").evaluate_all("""cards => cards.every(card => {
           const outer = card.getBoundingClientRect();
           const digit = card.querySelector(".play-numeral").getBoundingClientRect();
-          const x = Math.abs(digit.x + digit.width / 2 - outer.x - outer.width / 2);
+          const dots = card.querySelector(".play-dots").getBoundingClientRect();
+          const x = Math.abs((digit.left + dots.right) / 2 - outer.x - outer.width / 2);
           const y = Math.abs(digit.y + digit.height / 2 - outer.y - outer.height / 2);
-          return x <= 1 && y <= 1;
+          const dotY = Math.abs(dots.y + dots.height / 2 - outer.y - outer.height / 2);
+          return digit.right < dots.left && dots.right <= outer.right && x <= 1 && y <= 1 && dotY <= 1;
         })""")
         assert page.locator(".play-word-name").evaluate_all("""words => words.every(word => {
           const style = getComputedStyle(word);
@@ -464,7 +467,7 @@ def test_production_weather_layout_parity_tomorrow_only_and_restore(browser_and_
     try:
         page.goto(url)
         expect(page.locator("#dashboard-shell")).to_have_attribute("data-routine-id", "morning")
-        expect(page.locator("meta[name='family-dashboard-release']")).to_have_attribute("content", "v30")
+        expect(page.locator("meta[name='family-dashboard-release']")).to_have_attribute("content", "v31")
         assert_complete_forecast(page, False)
         expect(native).to_have_count(2)
         for element in native.all():

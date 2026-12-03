@@ -1,4 +1,4 @@
-import { advanceAfterSchoolPlay, readAfterSchoolPlay } from "./routine_store.js?release=v30";
+import { advanceAfterSchoolPlay, readAfterSchoolPlay } from "./routine_store.js?release=v31";
 
 // Four illustrated, concrete nouns per theme for a short daily look-and-name activity.
 const THEMES = [
@@ -94,6 +94,7 @@ export function createAfterSchoolPlay(root, { attachHoldBehavior, playSound }) {
       card.dataset.goal = String(goal);
       const numeral = element("span", "play-numeral", String(goal));
       const dots = element("span", "play-dots");
+      dots.style.setProperty("--play-dot-columns", Math.min(5, goal));
       const filledDots = Array.from({ length: goal }, () => element("span", "play-dot"));
       dots.append(...filledDots);
       const error = element("span", "play-save-error", "다시 눌러요");
@@ -132,7 +133,7 @@ export function createAfterSchoolPlay(root, { attachHoldBehavior, playSound }) {
           if (root.hidden || !result.changed) return;
           if (count === 0) {
             animate(card, "play-touch");
-            announce(goal + "개 다시 세기");
+            announce(goal + "개 카드 초기화");
             playSound("reset");
           } else {
             animate(filledDots[count - 1], "play-touch");

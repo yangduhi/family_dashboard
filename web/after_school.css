@@ -40,7 +40,7 @@
 
 #after-school-play {
   --play-numeral-size: clamp(29px, 3.7vw, 40px);
-  --play-dot-size: clamp(8px, .95vw, 11px);
+  --play-dot-size: clamp(9px, 1.2vw, 14px);
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   gap: clamp(6px, 1vw, 14px);
@@ -80,7 +80,10 @@
 .play-number {
   position: relative;
   display: grid;
+  grid-template-columns: max-content max-content;
+  place-content: center;
   place-items: center;
+  gap: clamp(7px, 1vw, 14px);
   padding: 6px;
 }
 
@@ -96,13 +99,11 @@
 }
 
 .play-dots {
-  position: absolute;
-  inset-block-start: calc(50% + var(--play-numeral-size) / 2 + 3px);
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 3px;
-  inline-size: calc(5 * var(--play-dot-size) + 12px);
+  inline-size: calc(var(--play-dot-columns) * (var(--play-dot-size) + 3px) - 3px);
 }
 
 .play-dot {
@@ -181,7 +182,7 @@
 @media (max-height: 700px) {
   #after-school-play {
     --play-numeral-size: clamp(26px, 3.3vw, 32px);
-    --play-dot-size: 8px;
+    --play-dot-size: 9px;
     min-block-size: 88px;
   }
 }
