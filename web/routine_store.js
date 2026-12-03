@@ -1,6 +1,6 @@
 import {
   createDay, emptyEffects, isValidDateKey, migrateLegacyV1, reduceRoutineCommand, routineError, seoulDateKey, validateStateV2,
-} from "./routine_state.js?release=v29";
+} from "./routine_state.js?release=v30";
 
 export const STATE_DB_NAME = "family_dashboard_state_v2";
 export const STATE_DB_VERSION = 1;
@@ -71,14 +71,16 @@ export function readAfterSchoolPlay(day, goals) {
   });
 }
 
-export function advanceAfterSchoolPlay(day, goals, index) {
+export function advanceAfterSchoolPlay(day, goals, index, reset = false) {
   return transact("readwrite", ({ store, get, setResult }) => {
     const key = "after-school-play:" + day;
     get(key, saved => {
       const counts = playCounts(saved, goals);
-      counts[index] = counts[index] === goals[index] ? 0 : counts[index] + 1;
-      store.put(counts, key);
-      setResult(counts);
+      const previous = counts[index];
+      counts[index] = reset ? 0 : Math.min(previous + 1, goals[index]);
+      const changed = counts[index] !== previous;
+      if (changed) store.put(counts, key);
+      setResult({ counts, changed });
     });
   }, { durability: "strict" });
 }

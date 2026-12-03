@@ -1,10 +1,10 @@
-import * as assets from "./assets.js?release=v29";
-import { getRoutineSettings, seoulDateKey } from "./routine_state.js?release=v29";
-import { afterSchoolArt } from "./after_school_view.js?release=v29";
+import * as assets from "./assets.js?release=v30";
+import { getRoutineSettings, seoulDateKey } from "./routine_state.js?release=v30";
+import { afterSchoolArt } from "./after_school_view.js?release=v30";
 import {
   loadRoutineMedia, clearRoutineMedia, importRoutineMedia, routineStepIds,
   selectRoutineMedia, resolveRoutineStepMedia,
-} from "./routine_media.js?release=v29";
+} from "./routine_media.js?release=v30";
 
 const MODE_LABEL = { morning: "등원", after_school: "하원" };
 const AFTER_TITLES = ["신발 정리", "겉옷 정리", "가방 정리", "손 씻기"];

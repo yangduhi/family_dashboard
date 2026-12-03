@@ -1,15 +1,15 @@
-import { DAYCARE_SVG, FIXED_LOCATION, STEP_ILLUSTRATIONS, STEP_META, THEMES } from "./assets.js?release=v29";
-import { createStampAudio } from "./stamp-audio.js?release=v29";
-import { getImageMimeType } from "./media_store.js?release=v29";
-import { getRoutine } from "./routines.js?release=v29";
-import { getRoutineSettings, getRunView, migrateLegacyV1, seoulDateKey, validateStateV2 } from "./routine_state.js?release=v29";
-import { bootstrapDashboard, commitCommand, readState, readMirrorMeta, writeMirrorMeta, restoreInitialState, subscribeToState } from "./routine_store.js?release=v29";
-import { loadRoutineMedia, selectRoutineMedia } from "./routine_media.js?release=v29";
-import { createRoutineSettings } from "./routine_settings.js?release=v29";
-import { createLocalStateSync } from "./local_state_sync.js?release=v29";
-import * as afterSchool from "./after_school_view.js?release=v29";
-import { createAfterSchoolPlay } from "./after_school_play.js?release=v29";
-import * as routineWeather from "./routine_weather.js?release=v29";
+import { DAYCARE_SVG, FIXED_LOCATION, STEP_ILLUSTRATIONS, STEP_META, THEMES } from "./assets.js?release=v30";
+import { createStampAudio } from "./stamp-audio.js?release=v30";
+import { getImageMimeType } from "./media_store.js?release=v30";
+import { getRoutine } from "./routines.js?release=v30";
+import { getRoutineSettings, getRunView, migrateLegacyV1, seoulDateKey, validateStateV2 } from "./routine_state.js?release=v30";
+import { bootstrapDashboard, commitCommand, readState, readMirrorMeta, writeMirrorMeta, restoreInitialState, subscribeToState } from "./routine_store.js?release=v30";
+import { loadRoutineMedia, selectRoutineMedia } from "./routine_media.js?release=v30";
+import { createRoutineSettings } from "./routine_settings.js?release=v30";
+import { createLocalStateSync } from "./local_state_sync.js?release=v30";
+import * as afterSchool from "./after_school_view.js?release=v30";
+import { createAfterSchoolPlay } from "./after_school_play.js?release=v30";
+import * as routineWeather from "./routine_weather.js?release=v30";
 
 export const UNDO_HOLD_MS = 1500;
 export const PARENT_HOLD_MS = 3000;
@@ -447,7 +447,7 @@ async function initDashboardApp() {
   const systemMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const stampAudio = createStampAudio();
   const afterSchoolPlay = createAfterSchoolPlay(document.querySelector("#after-school-play"), {
-    unlockSound: () => { if (state.soundEnabled) void stampAudio.unlock(); },
+    attachHoldBehavior,
     playSound: (action, count) => { if (state.soundEnabled) void stampAudio.learning(action, count); },
   });
   let stampInputReadyAt = 0;
@@ -696,7 +696,7 @@ async function initDashboardApp() {
     catch { /* The live response is still available. */ }
   }
 
-  function attachHoldBehavior(button, duration, progress, onComplete) {
+  function attachHoldBehavior(button, duration, progress, onComplete, onTap) {
     let hold = null;
     let timer = 0;
     let frame = 0;
@@ -728,10 +728,17 @@ async function initDashboardApp() {
         if (valid) onComplete();
       }, duration);
     }
+    function release(kind, id, tapped) {
+      if (hold?.kind !== kind || hold.id !== id) return;
+      const valid = hold.epoch === inputEpoch && button.isConnected && !document.hidden;
+      reset();
+      if (tapped && valid) onTap?.();
+    }
     button.addEventListener("pointerdown", (event) => {
       if (hold || event.button !== 0 || (event.isTrusted && !event.isPrimary)) return;
       event.preventDefault();
       event.stopPropagation();
+      if (onTap && event.pointerType === "mouse") button.focus({ preventScroll: true });
       start("pointer", event.pointerId);
       try { button.setPointerCapture(event.pointerId); } catch { /* Synthetic pointer. */ }
     });
@@ -742,7 +749,7 @@ async function initDashboardApp() {
           event.clientY < rect.top || event.clientY > rect.bottom) reset();
     });
     for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) {
-      button.addEventListener(name, (event) => { if (event.pointerId === hold?.id) reset(); });
+      button.addEventListener(name, (event) => release("pointer", event.pointerId, name === "pointerup"));
     }
     button.addEventListener("keydown", (event) => {
       if (event.key !== " " && event.key !== "Enter") return;
@@ -751,10 +758,13 @@ async function initDashboardApp() {
     });
     button.addEventListener("keyup", (event) => {
       if (event.key === " " || event.key === "Enter") event.preventDefault();
-      if (hold?.kind === "keyboard" && event.key === hold.id) reset();
+      release("keyboard", event.key, true);
     });
     button.addEventListener("blur", () => { if (hold?.kind === "keyboard") reset(); });
     button.addEventListener("contextmenu", (event) => event.preventDefault());
+    if (onTap) button.addEventListener("click", (event) => {
+      if (!event.pointerType && event.detail === 0 && !hold) onTap();
+    });
   }
 
   async function childCommand(type, stepId, renderRevision) {

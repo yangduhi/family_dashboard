@@ -1,4 +1,4 @@
-import { advanceAfterSchoolPlay, readAfterSchoolPlay } from "./routine_store.js?release=v29";
+import { advanceAfterSchoolPlay, readAfterSchoolPlay } from "./routine_store.js?release=v30";
 
 // Four illustrated, concrete nouns per theme for a short daily look-and-name activity.
 const THEMES = [
@@ -60,7 +60,7 @@ function element(tag, className, text) {
   return node;
 }
 
-export function createAfterSchoolPlay(root, { unlockSound, playSound }) {
+export function createAfterSchoolPlay(root, { attachHoldBehavior, playSound }) {
   let day;
   let pending = Promise.resolve();
 
@@ -80,11 +80,9 @@ export function createAfterSchoolPlay(root, { unlockSound, playSound }) {
     day = dayKey;
     const dayNumber = Math.floor(Date.parse(dayKey + "T00:00:00Z") / 86_400_000);
     const goals = [dailyItem(SMALL, dayNumber, 13), dailyItem(LARGE, dayNumber, 83)];
-    const [theme, ...words] = dailyItem(THEMES, dayNumber, 63);
+    const [, ...words] = dailyItem(THEMES, dayNumber, 63);
     let counts = [0, 0];
     const counters = element("div", "play-counters");
-    const wordGroup = element("div", "play-words");
-    const themeLabel = element("h2", "play-theme", theme);
     const wordList = element("div", "play-word-list");
     const status = element("div", "after-school-live");
     status.setAttribute("role", "status");
@@ -98,8 +96,9 @@ export function createAfterSchoolPlay(root, { unlockSound, playSound }) {
       const dots = element("span", "play-dots");
       const filledDots = Array.from({ length: goal }, () => element("span", "play-dot"));
       dots.append(...filledDots);
-      const reward = element("span", "play-reward", "★ 다시 세기");
-      card.append(numeral, dots, reward);
+      const error = element("span", "play-save-error", "다시 눌러요");
+      error.hidden = true;
+      card.append(numeral, dots, error);
       counters.append(card);
 
       function refresh() {
@@ -107,31 +106,30 @@ export function createAfterSchoolPlay(root, { unlockSound, playSound }) {
         const complete = count === goal;
         card.dataset.count = String(count);
         card.toggleAttribute("data-complete", complete);
-        reward.hidden = !complete;
-        reward.textContent = "★ 다시 세기";
+        error.hidden = true;
         filledDots.forEach((dot, position) => dot.toggleAttribute("data-filled", position < count));
-        card.setAttribute("aria-label", complete ? goal + "개 세기 완료, 다시 세기"
-          : goal + "개 세기, " + count + "개 채움");
+        card.setAttribute("aria-label", (complete ? goal + "개 세기 완료"
+          : goal + "개 세기, " + count + "개 채움") + ", 1초간 눌러 초기화");
       }
 
-      card.addEventListener("click", () => {
-        unlockSound();
+      function applyCount(reset) {
         pending = pending.then(async () => {
           if (day !== dayKey) return;
+          let result;
           try {
-            counts = await advanceAfterSchoolPlay(dayKey, goals, index);
+            result = await advanceAfterSchoolPlay(dayKey, goals, index, reset);
           } catch {
             if (day !== dayKey || root.hidden) return;
-            reward.textContent = "다시 눌러요";
-            reward.hidden = false;
+            error.hidden = false;
             announce("저장하지 못했어요. 다시 눌러요.");
             return;
           }
           if (day !== dayKey) return;
+          counts = result.counts;
           const count = counts[index];
           card.classList.remove("play-celebrate");
           refreshCards.forEach(refreshCard => refreshCard());
-          if (root.hidden) return;
+          if (root.hidden || !result.changed) return;
           if (count === 0) {
             animate(card, "play-touch");
             announce(goal + "개 다시 세기");
@@ -143,7 +141,9 @@ export function createAfterSchoolPlay(root, { unlockSound, playSound }) {
             playSound(count === goal ? "win" : "count", count);
           }
         });
-      });
+      }
+      attachHoldBehavior(card, 1000, ratio => card.style.setProperty("--play-hold", ratio),
+        () => applyCount(true), () => applyCount(false));
 
       return refresh;
     });
@@ -166,8 +166,7 @@ export function createAfterSchoolPlay(root, { unlockSound, playSound }) {
       });
       wordList.append(button);
     }
-    wordGroup.append(themeLabel, wordList);
-    root.replaceChildren(counters, wordGroup, status);
+    root.replaceChildren(counters, wordList, status);
     refreshCards.forEach(refresh => refresh());
     pending = pending.then(async () => {
       if (day !== dayKey) return;

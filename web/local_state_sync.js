@@ -4,7 +4,7 @@
  * must check ownership + revision atomically and return {restored, document}.
  * validateDocument throws (or returns false) on invalid StateV2. An optional
  * migrateLegacyState(raw) returns StateV2 through the existing v1 migration.
- * Import this module as ./local_state_sync.js?release=v29.
+ * Import this module as ./local_state_sync.js?release=v30.
  */
 
 export function isLocalServerHost(hostname) {

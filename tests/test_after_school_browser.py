@@ -61,11 +61,14 @@ WEATHER, AIR = weather_payloads()
 
 @pytest.fixture(scope="module")
 def browser_and_url():
+    class BrowserFixtureServer(ThreadingHTTPServer):
+        request_queue_size = 64
+
     class QuietHandler(SimpleHTTPRequestHandler):
         def log_message(self, *_args):
             pass
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(ROOT / "web")))
+    server = BrowserFixtureServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(ROOT / "web")))
     server.daemon_threads = True
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -166,7 +169,7 @@ def test_after_school_play_touches_restore_and_roll_over(browser_and_url):
         short_goal = int(short.get_attribute("data-goal"))
         long_goal = int(long.get_attribute("data-goal"))
         assert 1 <= short_goal <= 5 < long_goal <= 10
-        theme = panel.locator(".play-theme").text_content()
+        expect(panel.locator(".play-theme")).to_have_count(0)
         original_words = panel.locator(".play-word-name").all_text_contents()
         assert len(set(original_words)) == 4
         notes = []
@@ -178,11 +181,11 @@ def test_after_school_play_touches_restore_and_roll_over(browser_and_url):
         expect(short).to_have_attribute("data-count", "0")
         long.tap()
         expect(long).to_have_attribute("data-complete", "")
-        expect(long.get_by_text("다시 세기", exact=False)).to_be_visible()
+        expect(long.get_by_text("다시 세기", exact=False)).to_have_count(0)
         win = take_notes(4)
         assert win[0]["note"] > notes[-1]
         assert 0.4 <= win[-1]["end"] - win[0]["when"] <= 0.5
-        assert long.locator(".play-reward").evaluate(
+        assert long.locator(".play-numeral").evaluate(
             "(el) => getComputedStyle(el).animationName") == "play-prize"
         screenshot(page, "play-landscape-count-complete")
 
@@ -191,6 +194,16 @@ def test_after_school_play_touches_restore_and_roll_over(browser_and_url):
         assert panel.locator(".play-word-name").all_text_contents() == original_words
         assert page.evaluate("window.playNotes") == []
         long.tap()
+        expect(long).to_have_attribute("data-count", str(long_goal))
+        box = long.bounding_box()
+        touch = [{"x": box["x"] + box["width"] / 2, "y": box["y"] + box["height"] / 2}]
+        cdp = context.new_cdp_session(page)
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": touch})
+        page.clock.fast_forward(999)
+        expect(long).to_have_attribute("data-count", str(long_goal))
+        page.clock.fast_forward(1)
+        expect(long).to_have_attribute("data-count", "0")
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
         expect(long).to_have_attribute("data-count", "0")
         reset = take_notes(2)
         assert reset[0]["note"] > reset[1]["note"]
@@ -237,7 +250,8 @@ def test_after_school_play_touches_restore_and_roll_over(browser_and_url):
         assert page.evaluate("window.playNotes") == []
 
         page.clock.fast_forward(4.5 * 60 * 60 * 1000 + 1000)
-        expect(panel.locator(".play-theme")).not_to_have_text(theme)
+        page.wait_for_function("""words => JSON.stringify([...document.querySelectorAll(".play-word-name")]
+            .map(el => el.textContent)) !== JSON.stringify(words)""", arg=original_words)
         expect(short).to_have_attribute("data-count", "0")
         expect(long).to_have_attribute("data-count", "0")
         assert errors == []
@@ -340,6 +354,17 @@ def test_child_parent_design_and_restored_order(browser_and_url, theme, size):
         assert 0 <= boxes[0]["y"] - (play["y"] + play["height"]) <= 20
         assert play["height"] <= 115
         expect(page.locator("#after-school-play button")).to_have_count(6)
+        assert page.locator(".play-number").evaluate_all("""cards => cards.every(card => {
+          const outer = card.getBoundingClientRect();
+          const digit = card.querySelector(".play-numeral").getBoundingClientRect();
+          const x = Math.abs(digit.x + digit.width / 2 - outer.x - outer.width / 2);
+          const y = Math.abs(digit.y + digit.height / 2 - outer.y - outer.height / 2);
+          return x <= 1 && y <= 1;
+        })""")
+        assert page.locator(".play-word-name").evaluate_all("""words => words.every(word => {
+          const style = getComputedStyle(word);
+          return style.fontFamily.startsWith('"Pretendard Offline"') && parseFloat(style.fontSize) >= 17;
+        })""")
         expect(cards.locator(".step-title")).to_have_count(0)
         assert cards.first.get_by_role("button").bounding_box()["height"] == 52
         clock = page.locator("#clock-home").bounding_box()
@@ -439,7 +464,7 @@ def test_production_weather_layout_parity_tomorrow_only_and_restore(browser_and_
     try:
         page.goto(url)
         expect(page.locator("#dashboard-shell")).to_have_attribute("data-routine-id", "morning")
-        expect(page.locator("meta[name='family-dashboard-release']")).to_have_attribute("content", "v29")
+        expect(page.locator("meta[name='family-dashboard-release']")).to_have_attribute("content", "v30")
         assert_complete_forecast(page, False)
         expect(native).to_have_count(2)
         for element in native.all():
