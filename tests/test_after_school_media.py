@@ -39,8 +39,8 @@ def routine_page():
 
 def test_scoped_media_storage_and_legacy_deletion(routine_page):
     result = routine_page.evaluate("""async () => {
-      const m = await import('./routine_media.js?release=v31');
-      const old = await import('./media_store.js?release=v31');
+      const m = await import('./routine_media.js?release=v32');
+      const old = await import('./media_store.js?release=v32');
       const scope = {routineId:'after_school', themeId:'tayo', stepId:'bag_away'};
       const item = {relPath:'same.gif', blob:new Blob(['synthetic'],{type:'image/gif'})};
       await m.putRoutineMedia({...scope, items:[item]});
@@ -63,7 +63,7 @@ def test_scoped_media_storage_and_legacy_deletion(routine_page):
 
 def test_strict_media_scopes_and_zip_classification(routine_page):
     result = routine_page.evaluate("""async () => {
-      const m = await import('./routine_media.js?release=v31');
+      const m = await import('./routine_media.js?release=v32');
       const scope = {routineId:'after_school',themeId:'tayo',stepId:'bag_away'};
       const invalid = [];
       for (const bad of [{routineId:'night'}, {themeId:'other'}, {stepId:'step4'}]) {
@@ -95,7 +95,7 @@ def test_strict_media_scopes_and_zip_classification(routine_page):
 
 def test_all_theme_slots_sources_reroll_and_deleted_selection_fallback(routine_page):
     result = routine_page.evaluate("""async () => {
-      const m = await import('./routine_media.js?release=v31');
+      const m = await import('./routine_media.js?release=v32');
       const themes = ['babyshark','pororo','tayo','numberblocks'];
       const document = {preferences:{customImages:{}}, afterSchoolImages:{}, afterSchoolImagesByTheme:{}};
       const results = [];
@@ -142,7 +142,7 @@ def test_zip_import_reports_unclassified_and_keeps_other_modes(routine_page):
         zipped.writestr('bag_away/wash_hands.gif', b'ambiguous')
         zipped.writestr('unknown.gif', b'unknown')
     result = routine_page.evaluate("""async bytes => {
-      const m = await import('./routine_media.js?release=v31');
+      const m = await import('./routine_media.js?release=v32');
       const result = await m.importRoutineMedia({routineId:'after_school',themeId:'babyshark',
         files:[new File([new Uint8Array(bytes)],'synthetic.zip',{type:'application/zip'})]});
       const tayo=await m.loadRoutineMedia({routineId:'after_school',themeId:'tayo'});

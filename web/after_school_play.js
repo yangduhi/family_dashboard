@@ -1,4 +1,4 @@
-import { advanceAfterSchoolPlay, readAfterSchoolPlay } from "./routine_store.js?release=v31";
+import { advanceAfterSchoolPlay, readAfterSchoolPlay } from "./routine_store.js?release=v32";
 
 // Four illustrated, concrete nouns per theme for a short daily look-and-name activity.
 const THEMES = [
@@ -32,6 +32,14 @@ const THEMES = [
 
 const SMALL = [1, 2, 3, 4, 5];
 const LARGE = [6, 7, 8, 9, 10];
+const COUNT_SHAPES = [
+  ["circle", "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Z"],
+  ["triangle", "M12 3 22 21H2Z"],
+  ["square", "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"],
+  ["star", "m12 2 3 6.4 7 1-5 5 1.1 7L12 18l-6.1 3.4 1.1-7-5-5 7-1Z"],
+  ["heart", "M12 21C8 18.5 2.5 14.3 2.5 9.3a5.1 5.1 0 0 1 9.5-2.5 5.1 5.1 0 0 1 9.5 2.5c0 5-5.5 9.2-9.5 11.7Z"],
+  ["diamond", "m12 2 10 10-10 10L2 12Z"],
+];
 
 function dailyItem(items, day, salt) {
   const round = Math.floor(day / items.length);
@@ -60,6 +68,17 @@ function element(tag, className, text) {
   return node;
 }
 
+function countMark(outline) {
+  const ns = "http://www.w3.org/2000/svg";
+  const mark = document.createElementNS(ns, "svg");
+  mark.setAttribute("class", "play-dot");
+  mark.setAttribute("viewBox", "0 0 24 24");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", outline);
+  mark.append(path);
+  return mark;
+}
+
 export function createAfterSchoolPlay(root, { attachHoldBehavior, playSound }) {
   let day;
   let pending = Promise.resolve();
@@ -71,7 +90,7 @@ export function createAfterSchoolPlay(root, { attachHoldBehavior, playSound }) {
   function animate(node, className) {
     node.classList.remove(className);
     // Restart the short touch feedback even when taps arrive close together.
-    void node.offsetWidth;
+    void node.getBoundingClientRect();
     node.classList.add(className);
   }
 
@@ -81,6 +100,7 @@ export function createAfterSchoolPlay(root, { attachHoldBehavior, playSound }) {
     const dayNumber = Math.floor(Date.parse(dayKey + "T00:00:00Z") / 86_400_000);
     const goals = [dailyItem(SMALL, dayNumber, 13), dailyItem(LARGE, dayNumber, 83)];
     const [, ...words] = dailyItem(THEMES, dayNumber, 63);
+    const [shape, outline] = dailyItem(COUNT_SHAPES, dayNumber, 47);
     let counts = [0, 0];
     const counters = element("div", "play-counters");
     const wordList = element("div", "play-word-list");
@@ -94,8 +114,10 @@ export function createAfterSchoolPlay(root, { attachHoldBehavior, playSound }) {
       card.dataset.goal = String(goal);
       const numeral = element("span", "play-numeral", String(goal));
       const dots = element("span", "play-dots");
+      dots.setAttribute("aria-hidden", "true");
+      dots.dataset.shape = shape;
       dots.style.setProperty("--play-dot-columns", Math.min(5, goal));
-      const filledDots = Array.from({ length: goal }, () => element("span", "play-dot"));
+      const filledDots = Array.from({ length: goal }, () => countMark(outline));
       dots.append(...filledDots);
       const error = element("span", "play-save-error", "다시 눌러요");
       error.hidden = true;

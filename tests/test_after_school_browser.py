@@ -169,6 +169,11 @@ def test_after_school_play_touches_restore_and_roll_over(browser_and_url):
         short_goal = int(short.get_attribute("data-goal"))
         long_goal = int(long.get_attribute("data-goal"))
         assert 1 <= short_goal <= 5 < long_goal <= 10
+        count_shapes = panel.locator(".play-dots")
+        today_shape = count_shapes.first.get_attribute("data-shape")
+        assert today_shape in {"circle", "triangle", "square", "star", "heart", "diamond"}
+        expect(count_shapes.last).to_have_attribute("data-shape", today_shape)
+        expect(long.locator("svg.play-dot path")).to_have_count(long_goal)
         expect(panel.locator(".play-theme")).to_have_count(0)
         original_words = panel.locator(".play-word-name").all_text_contents()
         assert len(set(original_words)) == 4
@@ -191,6 +196,7 @@ def test_after_school_play_touches_restore_and_roll_over(browser_and_url):
 
         page.reload()
         expect(long).to_have_attribute("data-count", str(long_goal))
+        expect(count_shapes.first).to_have_attribute("data-shape", today_shape)
         assert panel.locator(".play-word-name").all_text_contents() == original_words
         assert page.evaluate("window.playNotes") == []
         long.tap()
@@ -255,6 +261,17 @@ def test_after_school_play_touches_restore_and_roll_over(browser_and_url):
             .map(el => el.textContent)) !== JSON.stringify(words)""", arg=original_words)
         expect(short).to_have_attribute("data-count", "0")
         expect(long).to_have_attribute("data-count", "0")
+        expect(count_shapes.first).not_to_have_attribute("data-shape", today_shape)
+        shapes = {today_shape}
+        previous = count_shapes.first.get_attribute("data-shape")
+        shapes.add(previous)
+        for _ in range(9):
+            page.clock.fast_forward(86_400_000)
+            expect(count_shapes.first).not_to_have_attribute("data-shape", previous)
+            previous = count_shapes.first.get_attribute("data-shape")
+            expect(count_shapes.last).to_have_attribute("data-shape", previous)
+            shapes.add(previous)
+        assert shapes == {"circle", "triangle", "square", "star", "heart", "diamond"}
         assert errors == []
     finally:
         context.close()
@@ -359,10 +376,11 @@ def test_child_parent_design_and_restored_order(browser_and_url, theme, size):
           const outer = card.getBoundingClientRect();
           const digit = card.querySelector(".play-numeral").getBoundingClientRect();
           const dots = card.querySelector(".play-dots").getBoundingClientRect();
-          const x = Math.abs((digit.left + dots.right) / 2 - outer.x - outer.width / 2);
+          const digitCenter = (digit.left + digit.width / 2 - outer.left) / outer.width;
           const y = Math.abs(digit.y + digit.height / 2 - outer.y - outer.height / 2);
           const dotY = Math.abs(dots.y + dots.height / 2 - outer.y - outer.height / 2);
-          return digit.right < dots.left && dots.right <= outer.right && x <= 1 && y <= 1 && dotY <= 1;
+          return digit.left >= outer.left && digitCenter < 0.3 && digit.right < dots.left
+            && dots.right <= outer.right && y <= 1 && dotY <= 1;
         })""")
         assert page.locator(".play-word-name").evaluate_all("""words => words.every(word => {
           const style = getComputedStyle(word);
@@ -467,7 +485,7 @@ def test_production_weather_layout_parity_tomorrow_only_and_restore(browser_and_
     try:
         page.goto(url)
         expect(page.locator("#dashboard-shell")).to_have_attribute("data-routine-id", "morning")
-        expect(page.locator("meta[name='family-dashboard-release']")).to_have_attribute("content", "v31")
+        expect(page.locator("meta[name='family-dashboard-release']")).to_have_attribute("content", "v32")
         assert_complete_forecast(page, False)
         expect(native).to_have_count(2)
         for element in native.all():

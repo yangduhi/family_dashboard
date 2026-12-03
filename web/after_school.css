@@ -39,8 +39,6 @@
 #after-school-play[hidden] { display: none; }
 
 #after-school-play {
-  --play-numeral-size: clamp(29px, 3.7vw, 40px);
-  --play-dot-size: clamp(9px, 1.2vw, 14px);
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   gap: clamp(6px, 1vw, 14px);
@@ -79,12 +77,12 @@
 
 .play-number {
   position: relative;
+  container-type: inline-size;
   display: grid;
-  grid-template-columns: max-content max-content;
-  place-content: center;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   place-items: center;
-  gap: clamp(7px, 1vw, 14px);
-  padding: 6px;
+  column-gap: 8px;
+  padding: clamp(4px, .7vw, 10px);
 }
 
 .play-number[data-complete] {
@@ -94,26 +92,37 @@
 
 .play-numeral {
   font-weight: 700;
-  font-size: var(--play-numeral-size);
+  font-size: 32px;
+  font-size: clamp(32px, 27cqi, 62px);
+  font-variant-numeric: tabular-nums;
   line-height: 1;
 }
 
 .play-dots {
+  --play-dot-size: clamp(9px, 9.5cqi, 21px);
+  --play-dot-gap: clamp(3px, 3.25cqi, 7px);
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 3px;
-  inline-size: calc(var(--play-dot-columns) * (var(--play-dot-size) + 3px) - 3px);
+  gap: var(--play-dot-gap);
+  inline-size: calc(var(--play-dot-columns) * (var(--play-dot-size) + var(--play-dot-gap)) - var(--play-dot-gap));
 }
 
 .play-dot {
+  flex: none;
   inline-size: var(--play-dot-size);
   aspect-ratio: 1;
-  border: 1px solid var(--accent-primary);
-  border-radius: 50%;
+  fill: none;
+  stroke: var(--accent-primary);
+  stroke-linejoin: round;
 }
 
-.play-dot[data-filled] { background: var(--accent-primary); }
+.play-dot path {
+  stroke-width: 1.4px;
+  vector-effect: non-scaling-stroke;
+}
+
+.play-dot[data-filled] { fill: var(--accent-primary); }
 
 .play-number.is-holding::after {
   content: "";
@@ -180,11 +189,7 @@
 }
 
 @media (max-height: 700px) {
-  #after-school-play {
-    --play-numeral-size: clamp(26px, 3.3vw, 32px);
-    --play-dot-size: 9px;
-    min-block-size: 88px;
-  }
+  #after-school-play { min-block-size: 88px; }
 }
 
 @media (761px <= width <= 960px) and (max-height: 700px) and (orientation: landscape) {
