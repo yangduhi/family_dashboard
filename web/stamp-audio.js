@@ -6,6 +6,7 @@ const CLIPS = {
 };
 // The fourth chime ends before the finale chord on the shared motion timeline.
 const SEQUENCE_END_SECONDS = 1.67;
+const LEARNING_NOTES = [392, 440, 494, 523, 587, 659, 698, 784, 880, 988];
 
 export function createStampAudio() {
   const AudioContext = window.AudioContext || window.webkitAudioContext;
@@ -78,8 +79,46 @@ export function createStampAudio() {
     }
   }
 
+  async function learning(action, filled = 1) {
+    stop();
+    if (!AudioContext || document.hidden) return;
+    const token = playback;
+    try {
+      context ||= new AudioContext();
+      if (context.state !== "running") await context.resume();
+      if (token !== playback || document.hidden) return;
+      const note = LEARNING_NOTES[filled - 1];
+      const cues = action === "win" ? [[note, 0, .08], [659, .09, .12], [784, .18, .13], [1047, .28, .15]]
+        : action === "count" ? [[note, 0, .09]]
+        : action === "reset" ? [[523, 0, .07], [392, .07, .1]]
+        : [[587, 0, .08], [784, .06, .11]];
+      const now = context.currentTime;
+      for (const [frequency, offset, duration] of cues) {
+        const start = now + offset;
+        const tone = context.createOscillator();
+        const gain = context.createGain();
+        tone.frequency.value = frequency;
+        gain.gain.setValueAtTime(.001, start);
+        gain.gain.exponentialRampToValueAtTime(.075, start + .015);
+        gain.gain.exponentialRampToValueAtTime(.001, start + duration);
+        tone.connect(gain).connect(context.destination);
+        sources.add(tone);
+        tone.onended = () => {
+          sources.delete(tone);
+          tone.disconnect();
+          gain.disconnect();
+        };
+        tone.start(start);
+        tone.stop(start + duration);
+      }
+    } catch {
+      if (token === playback) stop();
+    }
+  }
+
   return {
     unlock,
+    learning,
     stamp: (options) => {
       // Keep the existing morning/preview call sites compatible during integration.
       const legacy = options === "sequence" || options === "finale" || options === true;

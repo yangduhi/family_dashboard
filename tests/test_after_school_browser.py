@@ -99,10 +99,11 @@ def screenshot(page, label):
         page.screenshot(path=str(path / f"{label}.png"), animations="disabled")
 
 
-def open_weather_page(browser_and_url, size, *, weather=None, air=None, now=NOW, timezone_id="Asia/Seoul"):
+def open_weather_page(browser_and_url, size, *, weather=None, air=None, now=NOW, timezone_id="Asia/Seoul",
+                      reduced_motion="reduce", has_touch=False):
     browser, url = browser_and_url
     context = browser.new_context(viewport={"width": size[0], "height": size[1]}, timezone_id=timezone_id,
-                                  reduced_motion="reduce", service_workers="block")
+                                  reduced_motion=reduced_motion, has_touch=has_touch, service_workers="block")
     page = context.new_page()
     page.set_default_timeout(5500)
     errors = []
@@ -114,6 +115,134 @@ def open_weather_page(browser_and_url, size, *, weather=None, air=None, now=NOW,
     page.clock.install(time=now)
     page.clock.pause_at(now)
     return context, page, url, errors
+
+
+def test_after_school_play_touches_restore_and_roll_over(browser_and_url):
+    context, page, url, errors = open_weather_page(
+        browser_and_url, (1280, 800), reduced_motion="no-preference", has_touch=True)
+    page.add_init_script("""(() => {
+      window.playNotes = [];
+      const create = AudioContext.prototype.createOscillator;
+      AudioContext.prototype.createOscillator = function () {
+        const tone = create.call(this);
+        const start = tone.start.bind(tone);
+        const stop = tone.stop.bind(tone);
+        let cue;
+        tone.start = when => {
+          cue = { note: tone.frequency.value, when };
+          window.playNotes.push(cue);
+          start(when);
+        };
+        tone.stop = when => {
+          if (Number.isFinite(when)) cue.end = when;
+          return stop(when);
+        };
+        return tone;
+      };
+    })()""")
+    shell = page.locator("#dashboard-shell")
+    panel = page.locator("#after-school-play")
+    short = panel.locator(".play-number").first
+    long = panel.locator(".play-number").last
+    word = panel.locator(".play-word").first
+    parent = page.locator("#parent-dialog")
+
+    def switch(mode):
+        open_settings(page)
+        parent.get_by_role("tab", name=mode, exact=True).click()
+        parent.locator("#btn-open-routine").click()
+        expect(parent).to_be_hidden()
+        page.clock.fast_forward(350)
+
+    def take_notes(number):
+        page.wait_for_function("n => window.playNotes.length === n", arg=number)
+        return page.evaluate("window.playNotes.splice(0)")
+
+    try:
+        page.goto(url)
+        expect(panel).to_be_hidden()
+        switch("하원")
+        expect(shell).to_have_attribute("data-routine-id", "after_school")
+        short_goal = int(short.get_attribute("data-goal"))
+        long_goal = int(long.get_attribute("data-goal"))
+        assert 1 <= short_goal <= 5 < long_goal <= 10
+        theme = panel.locator(".play-theme").text_content()
+        original_words = panel.locator(".play-word-name").all_text_contents()
+        assert len(set(original_words)) == 4
+        notes = []
+        for count in range(1, long_goal):
+            long.tap()
+            expect(long.locator("[data-filled]")).to_have_count(count)
+            notes.append(take_notes(1)[0]["note"])
+        assert notes == sorted(set(notes))
+        expect(short).to_have_attribute("data-count", "0")
+        long.tap()
+        expect(long).to_have_attribute("data-complete", "")
+        expect(long.get_by_text("다시 세기", exact=False)).to_be_visible()
+        win = take_notes(4)
+        assert win[0]["note"] > notes[-1]
+        assert 0.4 <= win[-1]["end"] - win[0]["when"] <= 0.5
+        assert long.locator(".play-reward").evaluate(
+            "(el) => getComputedStyle(el).animationName") == "play-prize"
+        screenshot(page, "play-landscape-count-complete")
+
+        page.reload()
+        expect(long).to_have_attribute("data-count", str(long_goal))
+        assert panel.locator(".play-word-name").all_text_contents() == original_words
+        assert page.evaluate("window.playNotes") == []
+        long.tap()
+        expect(long).to_have_attribute("data-count", "0")
+        reset = take_notes(2)
+        assert reset[0]["note"] > reset[1]["note"]
+
+        word.tap()
+        expect(word).to_have_class(re.compile("play-word-touched"))
+        assert word.locator(".play-picture").evaluate(
+            "(el) => getComputedStyle(el).animationName") == "play-word-wiggle"
+        assert word.locator(".play-sparkle").evaluate(
+            "(el) => getComputedStyle(el).animationName") == "play-word-sparkle"
+        assert take_notes(2)[0]["note"] != reset[0]["note"]
+        word.tap()
+        take_notes(2)
+        short.tap()
+        expect(short).to_have_attribute("data-count", "1")
+        take_notes(4 if short_goal == 1 else 1)
+
+        switch("등원")
+        expect(panel).to_be_hidden()
+        switch("하원")
+        expect(short).to_have_attribute("data-count", "1")
+        page.evaluate("""() => {
+          const put = IDBObjectStore.prototype.put;
+          window.restorePlayStore = () => { IDBObjectStore.prototype.put = put; };
+          IDBObjectStore.prototype.put = function (value, key) {
+            if (String(key).startsWith('after-school-play:')) throw Error('test storage failure');
+            return put.call(this, value, key);
+          };
+        }""")
+        long.tap()
+        expect(long.get_by_text("다시 눌러요")).to_be_visible()
+        expect(long).to_have_attribute("data-count", "0")
+        assert page.evaluate("window.playNotes") == []
+        page.evaluate("window.restorePlayStore()")
+        open_settings(page)
+        expect(parent.locator("#chk-sound")).to_be_checked()
+        parent.locator("#chk-sound").uncheck()
+        parent.locator("#btn-save-close").click()
+        expect(parent).to_be_hidden()
+        page.emulate_media(reduced_motion="reduce")
+        word.tap()
+        assert word.locator(".play-picture").evaluate(
+            "(el) => getComputedStyle(el).animationName") == "none"
+        assert page.evaluate("window.playNotes") == []
+
+        page.clock.fast_forward(4.5 * 60 * 60 * 1000 + 1000)
+        expect(panel.locator(".play-theme")).not_to_have_text(theme)
+        expect(short).to_have_attribute("data-count", "0")
+        expect(long).to_have_attribute("data-count", "0")
+        assert errors == []
+    finally:
+        context.close()
 
 
 def switch_routine(page, label, routine_id):
@@ -206,7 +335,13 @@ def test_child_parent_design_and_restored_order(browser_and_url, theme, size):
                    and box["y"] + box["height"] <= size[1] + 1 for box in boxes)
         assert len({round(box["x"], -1) for box in boxes}) == (4 if size[0] > size[1] else 2)
         header = page.locator(".header-band").bounding_box()
-        assert 0 <= boxes[0]["y"] - (header["y"] + header["height"]) <= 55
+        play = page.locator("#after-school-play").bounding_box()
+        assert 0 <= play["y"] - (header["y"] + header["height"]) <= 20
+        assert 0 <= boxes[0]["y"] - (play["y"] + play["height"]) <= 20
+        assert play["height"] <= 115
+        expect(page.locator("#after-school-play button")).to_have_count(6)
+        expect(cards.locator(".step-title")).to_have_count(0)
+        assert cards.first.get_by_role("button").bounding_box()["height"] == 52
         clock = page.locator("#clock-home").bounding_box()
         weather = page.locator(".weather-zone").bounding_box()
         assert clock and weather
@@ -304,7 +439,7 @@ def test_production_weather_layout_parity_tomorrow_only_and_restore(browser_and_
     try:
         page.goto(url)
         expect(page.locator("#dashboard-shell")).to_have_attribute("data-routine-id", "morning")
-        expect(page.locator("meta[name='family-dashboard-release']")).to_have_attribute("content", "v28")
+        expect(page.locator("meta[name='family-dashboard-release']")).to_have_attribute("content", "v29")
         assert_complete_forecast(page, False)
         expect(native).to_have_count(2)
         for element in native.all():

@@ -108,7 +108,7 @@ def _screenshot(page, directory, name):
         page.screenshot(path=str(directory / (name + ".png")), animations="disabled")
 
 
-@pytest.mark.parametrize("failed_path", ["/routine_store.js", "/audio/ready-3.wav"], ids=["new-module", "three-stamp-audio"])
+@pytest.mark.parametrize("failed_path", ["/after_school_play.js", "/audio/ready-3.wav"], ids=["new-module", "three-stamp-audio"])
 def test_required_new_asset_retry_and_both_modes_after_browser_restart(tmp_path, failed_path):
     new = Path(os.environ.get("FAMILY_DASHBOARD_NEW_WEB", ROOT / "web"))
     old = Path(os.environ["FAMILY_DASHBOARD_OLD_WEB"]) if os.environ.get("FAMILY_DASHBOARD_OLD_WEB") else None
@@ -185,11 +185,7 @@ def test_required_new_asset_retry_and_both_modes_after_browser_restart(tmp_path,
 
             context, page = launch()
             report["chromium"] = context.browser.version
-            page.goto(origin if old else origin + "__seed__")
-            if old:
-                page.wait_for_function("navigator.serviceWorker.controller !== null")
-                assert _worker_release(page) == old_version
-                expect(page.locator('meta[name="family-dashboard-release"]')).to_have_attribute("content", old_version)
+            page.goto(origin + "__seed__")
             page.evaluate("""async ({release,day,gif}) => {
               const m = await import('./media_store.js?release='+release);
               const blob = new Blob([Uint8Array.from(atob(gif), c=>c.charCodeAt(0))], {type:'image/gif'});
@@ -204,8 +200,11 @@ def test_required_new_asset_retry_and_both_modes_after_browser_restart(tmp_path,
               localStorage.setItem('family_dashboard_stamp_celebration_day','2026-12-01');
             }""", {"release": old_version or version, "day": DAY, "gif": GIF})
             if old:
-                page.reload()
+                page.goto(origin)
                 expect(page.locator("#cards-grid .step-card")).to_have_count(4)
+                page.wait_for_function("navigator.serviceWorker.controller !== null")
+                assert _worker_release(page) == old_version
+                expect(page.locator('meta[name="family-dashboard-release"]')).to_have_attribute("content", old_version)
             legacy = _legacy(page)
             # Make synthetic v1 a durable installed prestate before testing abrupt termination.
             context.close()
@@ -278,7 +277,8 @@ def test_required_new_asset_retry_and_both_modes_after_browser_restart(tmp_path,
             current = next(items for name, items in inventory.items() if name.endswith(":" + version))
             expected_paths = {"/" if item["url"] == origin else urlsplit(item["url"]).path for item in current}
             for filename in ["routine_state.js", "routine_store.js", "routine_media.js", "routine_settings.js",
-                             "routine_weather.js", "after_school_view.js", "local_state_sync.js", "routines.js", "audio/ready-3.wav"]:
+                             "routine_weather.js", "after_school_view.js", "after_school_play.js",
+                             "local_state_sync.js", "routines.js", "audio/ready-3.wav"]:
                 assert "/" + filename in expected_paths
             for item in current:
                 path = urlsplit(item["url"]).path
@@ -307,6 +307,11 @@ def test_required_new_asset_retry_and_both_modes_after_browser_restart(tmp_path,
             dialog.locator("#btn-save-close").click()
             expect(dialog).to_be_hidden()
             _stamp(page, "shoes_away")
+            counter = page.locator("#after-school-play .play-number").last
+            counter.click()
+            expect(counter).to_have_attribute("data-count", "1")
+            words = page.locator("#after-school-play .play-word-name").all_text_contents()
+            assert len(words) == 4
             assert _state(page, version)["days"][DAY]["after_school"]["doneOrder"] == ["shoes_away"]
             before_restart = _state(page, version)
             assert before_restart["days"][DAY]["after_school"]["steps"]["outerwear_away"] == "skipped"
@@ -344,6 +349,12 @@ def test_required_new_asset_retry_and_both_modes_after_browser_restart(tmp_path,
             expect(page.locator("#dashboard-shell")).to_have_attribute("data-routine-id", "after_school")
             expect(page.locator("#cards-grid .step-card")).to_have_count(4)
             assert _worker_release(page) == version
+            counter = page.locator("#after-school-play .play-number").last
+            expect(counter).to_have_attribute("data-count", "1")
+            assert page.locator("#after-school-play .play-word-name").all_text_contents() == words
+            counter.click()
+            expect(counter).to_have_attribute("data-count", "2")
+            report["checks"]["offline_daily_play_restores_and_accepts_input"] = True
             assert _state(page, version) == before_restart
             expect(page.locator("#cards-grid .final-celebration")).to_have_count(0)
             _screenshot(page, evidence, label + "-offline-after-restored")

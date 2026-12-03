@@ -1,14 +1,15 @@
-import { DAYCARE_SVG, FIXED_LOCATION, STEP_ILLUSTRATIONS, STEP_META, THEMES } from "./assets.js?release=v28";
-import { createStampAudio } from "./stamp-audio.js?release=v28";
-import { getImageMimeType } from "./media_store.js?release=v28";
-import { getRoutine } from "./routines.js?release=v28";
-import { getRoutineSettings, getRunView, migrateLegacyV1, seoulDateKey, validateStateV2 } from "./routine_state.js?release=v28";
-import { bootstrapDashboard, commitCommand, readState, readMirrorMeta, writeMirrorMeta, restoreInitialState, subscribeToState } from "./routine_store.js?release=v28";
-import { loadRoutineMedia, selectRoutineMedia } from "./routine_media.js?release=v28";
-import { createRoutineSettings } from "./routine_settings.js?release=v28";
-import { createLocalStateSync } from "./local_state_sync.js?release=v28";
-import * as afterSchool from "./after_school_view.js?release=v28";
-import * as routineWeather from "./routine_weather.js?release=v28";
+import { DAYCARE_SVG, FIXED_LOCATION, STEP_ILLUSTRATIONS, STEP_META, THEMES } from "./assets.js?release=v29";
+import { createStampAudio } from "./stamp-audio.js?release=v29";
+import { getImageMimeType } from "./media_store.js?release=v29";
+import { getRoutine } from "./routines.js?release=v29";
+import { getRoutineSettings, getRunView, migrateLegacyV1, seoulDateKey, validateStateV2 } from "./routine_state.js?release=v29";
+import { bootstrapDashboard, commitCommand, readState, readMirrorMeta, writeMirrorMeta, restoreInitialState, subscribeToState } from "./routine_store.js?release=v29";
+import { loadRoutineMedia, selectRoutineMedia } from "./routine_media.js?release=v29";
+import { createRoutineSettings } from "./routine_settings.js?release=v29";
+import { createLocalStateSync } from "./local_state_sync.js?release=v29";
+import * as afterSchool from "./after_school_view.js?release=v29";
+import { createAfterSchoolPlay } from "./after_school_play.js?release=v29";
+import * as routineWeather from "./routine_weather.js?release=v29";
 
 export const UNDO_HOLD_MS = 1500;
 export const PARENT_HOLD_MS = 3000;
@@ -445,6 +446,10 @@ async function initDashboardApp() {
   let routine, run, view, state, feedback;
   const systemMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const stampAudio = createStampAudio();
+  const afterSchoolPlay = createAfterSchoolPlay(document.querySelector("#after-school-play"), {
+    unlockSound: () => { if (state.soundEnabled) void stampAudio.unlock(); },
+    playSound: (action, count) => { if (state.soundEnabled) void stampAudio.learning(action, count); },
+  });
   let stampInputReadyAt = 0;
   let childWritePending = false;
   let previousProgress = "";
@@ -785,6 +790,7 @@ async function initDashboardApp() {
   function renderClockAndCountdown() {
     const now = new Date();
     const seoulDay = SEOUL_WEATHER_DATE.format(now);
+    afterSchoolPlay.update(context.routineId === "after_school", seoulDateKey(now));
     const timeState = [
       now.getUTCHours(), timely(weatherData?.fetchedAt, now, WEATHER_CACHE_MAX_MS),
       timely(weatherData?.tomorrowFetchedAt ?? weatherData?.fetchedAt, now, WEATHER_CACHE_MAX_MS),
@@ -1030,6 +1036,7 @@ async function initDashboardApp() {
         ctaBtn.type = "button";
         ctaBtn.className = "stamp-cta-btn";
         ctaBtn.textContent = "👆 완료! 도장 찍기";
+        if (after) ctaBtn.setAttribute("aria-label", step.title + " 완료! 도장 찍기");
         let pressed = null;
         ctaBtn.addEventListener("pointerdown", (event) => {
           if (event.button !== 0 || event.isTrusted && !event.isPrimary || performance.now() < stampInputReadyAt) return;
@@ -1084,7 +1091,9 @@ async function initDashboardApp() {
         actionSlot.appendChild(lockCap);
       }
 
-      card.append(head, artWrap, title, actionSlot);
+      card.append(head, artWrap);
+      if (!after) card.append(title);
+      card.append(actionSlot);
       els.cardsGrid.appendChild(card);
     });
     revokePendingUrls();

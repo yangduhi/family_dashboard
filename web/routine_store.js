@@ -1,6 +1,6 @@
 import {
   createDay, emptyEffects, isValidDateKey, migrateLegacyV1, reduceRoutineCommand, routineError, seoulDateKey, validateStateV2,
-} from "./routine_state.js?release=v28";
+} from "./routine_state.js?release=v29";
 
 export const STATE_DB_NAME = "family_dashboard_state_v2";
 export const STATE_DB_VERSION = 1;
@@ -30,13 +30,13 @@ function openDatabase() {
 }
 
 // Work and all request callbacks are synchronous: no network/await inside a live IDB transaction.
-async function transact(mode, work) {
+async function transact(mode, work, options) {
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
     let transaction;
     let result;
     let failure;
-    try { transaction = db.transaction(DOCUMENTS_STORE, mode); }
+    try { transaction = db.transaction(DOCUMENTS_STORE, mode, options); }
     catch { db.close(); reject(STORAGE_ERROR()); return; }
     const store = transaction.objectStore(DOCUMENTS_STORE);
     const fail = (error) => {
@@ -56,6 +56,31 @@ async function transact(mode, work) {
     try { work({ store, get, setResult: (value) => { result = value; }, fail }); }
     catch (error) { fail(error); }
   });
+}
+
+function playCounts(saved, goals) {
+  return goals.map((goal, index) => {
+    const count = saved?.[index];
+    return Number.isInteger(count) && count >= 0 && count <= goal ? count : 0;
+  });
+}
+
+export function readAfterSchoolPlay(day, goals) {
+  return transact("readonly", ({ get, setResult }) => {
+    get("after-school-play:" + day, saved => setResult(playCounts(saved, goals)));
+  });
+}
+
+export function advanceAfterSchoolPlay(day, goals, index) {
+  return transact("readwrite", ({ store, get, setResult }) => {
+    const key = "after-school-play:" + day;
+    get(key, saved => {
+      const counts = playCounts(saved, goals);
+      counts[index] = counts[index] === goals[index] ? 0 : counts[index] + 1;
+      store.put(counts, key);
+      setResult(counts);
+    });
+  }, { durability: "strict" });
 }
 
 function resultFor(document, context = null, extra = {}) {

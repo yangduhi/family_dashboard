@@ -1,6 +1,6 @@
-/* R6 child presentation. Native columns, card sizes, controls and clock are shared. */
+/* After-school presentation keeps the shared clock, weather and card controls. */
 [data-routine-id="after_school"].dashboard-shell {
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
 }
 
 [data-routine-id="after_school"] :is(.progress-band, .progress-track, .daycare-goal),
@@ -34,4 +34,228 @@
   clip-path: inset(50%);
   overflow: hidden;
   white-space: nowrap;
+}
+
+#after-school-play[hidden] { display: none; }
+
+#after-school-play {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: clamp(6px, 1vw, 14px);
+  min-block-size: 104px;
+  color: var(--ink-main);
+  pointer-events: auto;
+}
+
+.play-counters,
+.play-word-list {
+  display: grid;
+  gap: clamp(4px, .7vw, 10px);
+  min-inline-size: 0;
+}
+
+.play-counters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.play-word-list { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+.play-number,
+.play-word {
+  appearance: none;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  border: 2px solid var(--card-border);
+  border-radius: 14px;
+  color: inherit;
+  background: var(--weather-card-bg);
+  touch-action: manipulation;
+  cursor: pointer;
+}
+
+:is(.play-number, .play-word):focus-visible {
+  outline: 3px solid var(--ink-main);
+  outline-offset: 2px;
+}
+
+.play-number {
+  display: grid;
+  grid-template-columns: auto minmax(0, max-content);
+  grid-template-rows: 1fr 1rem;
+  place-content: center;
+  place-items: center;
+  gap: 2px clamp(4px, 1vw, 14px);
+  padding: 6px;
+}
+
+.play-number[data-complete] {
+  border-color: var(--active-border);
+  background: var(--card-active-bg);
+}
+
+.play-numeral {
+  font-weight: 700;
+  font-size: clamp(25px, 4.5vw, 50px);
+  line-height: 1;
+}
+
+.play-dots {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: clamp(2px, .45vw, 6px);
+  inline-size: max-content;
+}
+
+.play-dot {
+  inline-size: clamp(8px, 1.3vw, 16px);
+  aspect-ratio: 1;
+  border: 1px solid var(--ink-main);
+  border-radius: 50%;
+}
+
+.play-dot[data-filled] { background: var(--ink-main); }
+
+.play-reward {
+  grid-column: 1 / -1;
+  font-size: clamp(11px, 1.3vw, 15px);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.play-words {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 3px;
+  padding: 4px 6px 6px;
+  border: 1px solid var(--card-border);
+  border-radius: 14px;
+  background: var(--card-bg);
+}
+
+.play-theme {
+  margin: 0;
+  padding-inline-start: 4px;
+  font-size: clamp(12px, 1.25vw, 15px);
+  line-height: 1.1;
+}
+
+.play-word {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-width: 1px;
+}
+
+.play-word:active,
+.play-number:active { background: var(--card-active-bg); }
+
+.play-picture {
+  font-family: "Segoe UI Emoji", "Noto Color Emoji", "Apple Color Emoji", sans-serif;
+  font-size: clamp(21px, 4vw, 42px);
+  line-height: 1.1;
+}
+
+.play-word-name {
+  max-inline-size: 100%;
+  font-size: clamp(12px, 1.9vw, 22px);
+  font-weight: 700;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+
+[data-routine-id="after_school"] .step-card {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+[data-routine-id="after_school"] .step-art-wrap,
+[data-routine-id="after_school"] .step-art {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+@media (max-width: 960px) {
+  [data-routine-id="after_school"] .step-art {
+    block-size: min(100%, 210px);
+  }
+}
+
+@media (max-height: 700px) {
+  #after-school-play { min-block-size: 88px; }
+}
+
+@media (761px <= width <= 960px) and (max-height: 700px) and (orientation: landscape) {
+  [data-routine-id="after_school"] .cards-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 580px) {
+  #after-school-play {
+    grid-template-columns: minmax(0, 1fr);
+    min-block-size: 0;
+  }
+
+  .play-number { min-block-size: 56px; }
+}
+
+@media (max-width: 760px) and (max-height: 800px) {
+  [data-routine-id="after_school"].dashboard-shell {
+    overflow-y: auto;
+    touch-action: pan-y;
+    grid-template-rows: auto auto minmax(348px, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion]) .play-touch {
+    animation: play-pop 180ms ease-out;
+  }
+
+  :root:not([data-reduced-motion]) .play-celebrate .play-reward {
+    animation: play-prize 430ms ease-out;
+  }
+}
+
+@keyframes play-pop {
+  35% { transform: scale(1.22); }
+}
+
+@keyframes play-prize {
+  from { opacity: .7; transform: scale(.8); }
+  50% { transform: scale(1.17); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.play-word { position: relative; }
+
+.play-sparkle {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 7px;
+  color: var(--ink-main);
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.play-word-touched .play-sparkle { visibility: visible; }
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion]) .play-word-touched .play-picture {
+    animation: play-word-wiggle 360ms ease-out;
+  }
+
+  :root:not([data-reduced-motion]) .play-word-touched .play-sparkle {
+    animation: play-word-sparkle 360ms ease-out both;
+  }
+}
+
+@keyframes play-word-wiggle {
+  25% { transform: rotate(-9deg); }
+  55% { transform: rotate(7deg); }
+  80% { transform: rotate(-3deg); }
+}
+
+@keyframes play-word-sparkle {
+  from { opacity: 0; transform: scale(.65); }
+  45% { opacity: 1; transform: scale(1.2); }
+  to { opacity: 0; transform: scale(.85); }
 }
