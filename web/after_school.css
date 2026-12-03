@@ -198,10 +198,12 @@
   }
 }
 
-@media (max-width: 580px) {
+@media (max-width: 640px) {
   #after-school-play {
     grid-template-columns: minmax(0, 1fr);
-    min-block-size: 0;
+    grid-template-rows: minmax(88px, auto) minmax(80px, auto);
+    row-gap: 8px;
+    min-block-size: 176px;
   }
 
   .play-number { min-block-size: 88px; }

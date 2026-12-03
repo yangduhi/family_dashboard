@@ -277,6 +277,30 @@ def test_after_school_play_touches_restore_and_roll_over(browser_and_url):
         context.close()
 
 
+@pytest.mark.parametrize("size", [(360, 800), (581, 960)])
+def test_narrow_play_rows_are_visible_and_reachable(browser_and_url, size):
+    context, page, url, errors = open_weather_page(browser_and_url, size, has_touch=True)
+    try:
+        page.goto(url)
+        switch_routine(page, "하원", "after_school")
+        cards = page.locator("#after-school-play button")
+        expect(cards).to_have_count(6)
+        assert cards.evaluate_all("""controls => controls.every(control => {
+          const {left,right,top,bottom,width,height} = control.getBoundingClientRect();
+          const center = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+          return width >= 44 && height >= 44 && top >= 0 && bottom <= innerHeight
+            && center?.closest("button") === control;
+        })""")
+        number = page.locator(".play-number").last
+        number.tap()
+        expect(number).to_have_attribute("data-count", "1")
+        page.locator(".play-word").first.tap()
+        expect(page.locator(".play-word").first).to_have_class(re.compile("play-word-touched"))
+        assert errors == []
+    finally:
+        context.close()
+
+
 def switch_routine(page, label, routine_id):
     open_settings(page)
     parent = page.locator("#parent-dialog")
