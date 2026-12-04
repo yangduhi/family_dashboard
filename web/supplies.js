@@ -359,7 +359,8 @@ function start() {
     renderCalendar(data);
     login.hidden = dialogLogin.hidden = mode !== "auth";
     const items = data?.items ?? [];
-    const bulletins = data?.bulletins ?? [];
+    const bulletins = (data?.bulletins ?? []).filter((item) =>
+      item.kind !== "INFORMATION" || (item.date !== null && item.date > data.targetDate));
     const hasItems = items.length > 0;
     const hasNotices = bulletins.length > 0 || (data?.weekPreparations ?? []).some(row => row.date >= data.targetDate);
     button.classList.toggle("has-items", hasItems || hasNotices);
@@ -399,7 +400,7 @@ function start() {
       `${sources[item.sourceType]} · ${item.sourceDate}`, item.quantity)));
     for (const [kind, groupList] of bulletinGroups) {
       const rows = bulletins.filter((item) => item.kind === kind);
-      if (kind !== "INFORMATION") rows.sort((a, b) => (a.date ?? "\uffff").localeCompare(b.date ?? "\uffff"));
+      rows.sort((a, b) => (a.date ?? "\uffff").localeCompare(b.date ?? "\uffff"));
       if (kind === "PREPARATION") {
         groupList.hidden = upcomingTitle.hidden = rows.length === 0;
         preparation.hidden = !hasItems && rows.length === 0;

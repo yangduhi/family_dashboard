@@ -1,4 +1,4 @@
-import { getRoutine } from "./routines.js?release=v33";
+import { getRoutine } from "./routines.js?release=v34";
 
 // Presentation only. The app owns cards, gestures, persistence and committed effects.
 export const AFTER_SCHOOL_STEPS = getRoutine("after_school").steps;

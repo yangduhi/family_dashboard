@@ -552,7 +552,7 @@ def test_production_weather_layout_parity_tomorrow_only_and_restore(browser_and_
     try:
         page.goto(url)
         expect(page.locator("#dashboard-shell")).to_have_attribute("data-routine-id", "morning")
-        expect(page.locator("meta[name='family-dashboard-release']")).to_have_attribute("content", "v33")
+        expect(page.locator("meta[name='family-dashboard-release']")).to_have_attribute("content", "v34")
         assert_complete_forecast(page, False)
         expect(native).to_have_count(2)
         for element in native.all():

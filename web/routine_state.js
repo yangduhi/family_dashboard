@@ -1,5 +1,5 @@
-import { FIXED_LOCATION } from "./assets.js?release=v33";
-import { AFTER_SCHOOL_STEP_IDS, MORNING_STEP_IDS, ROUTINE_IDS, THEME_IDS, getRoutine } from "./routines.js?release=v33";
+import { FIXED_LOCATION } from "./assets.js?release=v34";
+import { AFTER_SCHOOL_STEP_IDS, MORNING_STEP_IDS, ROUTINE_IDS, THEME_IDS, getRoutine } from "./routines.js?release=v34";
 
 const PREFERENCE_KEYS = ["theme", "childName", "schoolLabel", "departureTime", "prepStartTime",
   "location", "soundEnabled", "ttsEnabled", "customImages"];

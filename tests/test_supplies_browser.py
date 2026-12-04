@@ -538,7 +538,7 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             saturday = {**activity, "title": "토요 활동 준비", "date": "2026-11-28"}
             bulletins = [
                 {**bulletin, "kind": "EVENT", "title": "인형극"},
-                {**bulletin, "kind": "INFORMATION", "title": "출입구 변경", "date": None,
+                {**bulletin, "kind": "INFORMATION", "title": "출입구 변경",
                  "status": "REVIEW_REQUIRED", "detail": "등원 시 정문 이용"},
                 activity, apron, saturday,
                 {**bulletin, "kind": "PREPARATION", "title": "날짜 미정 준비", "date": None, "status": "REVIEW_REQUIRED"},
@@ -907,7 +907,11 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
 
             # Midnight clears an already-open list and also guards a click before the next poll.
             ctx.unroute(endpoint)
-            ctx.route(endpoint, lambda route: route.fulfill(json={**fixture, "serverNow": "2026-11-21T14:59:59Z"}))
+            tomorrow_information = {"kind": "INFORMATION", "status": "VERIFIED", "date": "2026-11-22",
+                                    "title": "출입구 임시 변경", "detail": "북문 이용", "sourceDate": "2026-11-21"}
+            ctx.route(endpoint, lambda route: route.fulfill(json={
+                **fixture, "serverNow": "2026-11-21T14:59:59Z", "bulletins": [tomorrow_information]
+            }))
             for open_before_midnight in (False, True):
                 midnight = ctx.new_page()
                 midnight.clock.install(time=datetime(2026, 11, 21, 14, 59, 59, tzinfo=timezone.utc))
@@ -918,6 +922,7 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
                 if open_before_midnight:
                     midnight_button.tap()
                     expect(midnight_dialog).to_be_visible()
+                    expect(midnight.locator("#kidsnote-information-list")).to_contain_text("출입구 임시 변경")
                     midnight.clock.fast_forward(1200)
                 else:
                     midnight.clock.set_system_time(datetime(2026, 11, 21, 15, 0, 0, 100000, tzinfo=timezone.utc))
@@ -926,6 +931,7 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
                 expect(midnight_dialog).to_be_visible()
                 expect(midnight_dialog.get_by_role("status")).to_contain_text("연결 후 확인")
                 expect(midnight.locator("#supplies-list li")).to_have_count(0)
+                expect(midnight.locator("#kidsnote-information-list li")).to_have_count(0)
                 midnight.close()
             browser.close()
     finally:
@@ -1021,6 +1027,23 @@ def test_future_empty_supply_days_wait_for_review_without_restoring_items(tmp_pa
             expect(dialog.locator("#week-review-list li")).to_have_count(0)
             expect(dialog).not_to_contain_text("합성 검증 품목")
             expect(dialog).not_to_contain_text("합성 검토 품목")
+            older_note = {"kind": "INFORMATION", "status": "VERIFIED", "date": "2026-11-28",
+                          "title": "지난 출입구 안내", "detail": "이전 안내", "sourceDate": "2026-11-27"}
+            today_note = {**older_note, "date": sunday["targetDate"], "title": "오늘 출입구 안내"}
+            undated_note = {**older_note, "date": None, "title": "날짜 미확인 안내", "sourceDate": sunday["targetDate"]}
+            next_note = {**older_note, "date": "2026-11-30", "title": "내일 출입구 안내"}
+            later_note = {**older_note, "date": "2026-12-02", "title": "다음 달 출입구 안내"}
+            excluded = [older_note, today_note, undated_note]
+            information = dialog.locator("#kidsnote-information-list")
+            button = page.locator("#supplies-button")
+            refresh({**sunday, "bulletins": [later_note, *excluded, next_note]})
+            expect(information.locator("strong")).to_have_text(["내일 출입구 안내", "다음 달 출입구 안내"])
+            expect(button).to_have_class(re.compile(r"\bhas-items\b"))
+            refresh({**sunday, "bulletins": excluded})
+            expect(information.locator("li")).to_have_count(0)
+            expect(information).to_be_hidden()
+            expect(button).not_to_have_class(re.compile(r"\bhas-items\b"))
+            expect(button).not_to_have_attribute("aria-description", "확인할 일정과 안내가 있습니다.")
             screenshot_dir = os.environ.get("FAMILY_SUPPLIES_SCREENSHOT_DIR")
             if screenshot_dir:
                 page.screenshot(path=Path(screenshot_dir) / f"supplies-future-review-{viewport[0]}x{viewport[1]}.png")
