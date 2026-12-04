@@ -1249,6 +1249,18 @@ def test_stamp_feedback_timing_preferences_and_offline(tmp_path: Path) -> None:
                 getComputedStyle(badge).animationName, getComputedStyle(badge, "::after").animationName
             ])""") == [["none", "none"]] * 4
             expect(page.locator(".just-stamped .stamp-overlay")).to_have_css("animation-name", "none")
+
+            _open_parent_dialog_by_touch(page)
+            parent = page.locator("#parent-dialog")
+            parent.get_by_role("tab", name="하원", exact=True).click()
+            parent.locator("#btn-open-routine").click()
+            expect(parent).to_be_hidden()
+            first_word = page.locator(".play-word").first
+            expect(first_word).to_be_visible()
+            first_word.tap()
+            page.wait_for_function("audioStarts.length === 1 && audioStarts[0].ms > 15_000")
+            assert page.evaluate("audioStarts[0].duration") > .22
+            assert page.evaluate("speechCount") == 0
             context.close()
             browser.close()
     finally:

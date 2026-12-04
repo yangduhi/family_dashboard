@@ -125,6 +125,20 @@ def test_after_school_play_touches_restore_and_roll_over(browser_and_url):
         browser_and_url, (1280, 800), reduced_motion="no-preference", has_touch=True)
     page.add_init_script("""(() => {
       window.playNotes = [];
+      window.wordVoicePlays = [];
+      const startClip = AudioBufferSourceNode.prototype.start;
+      const stopClip = AudioBufferSourceNode.prototype.stop;
+      AudioBufferSourceNode.prototype.start = function (when, offset, duration) {
+        if (this.buffer?.duration > 15) {
+          this.wordVoicePlay = {offset, duration, stopped: false};
+          window.wordVoicePlays.push(this.wordVoicePlay);
+        }
+        return startClip.apply(this, arguments);
+      };
+      AudioBufferSourceNode.prototype.stop = function () {
+        if (this.wordVoicePlay) this.wordVoicePlay.stopped = true;
+        return stopClip.apply(this, arguments);
+      };
       const create = AudioContext.prototype.createOscillator;
       AudioContext.prototype.createOscillator = function () {
         const tone = create.call(this);
@@ -222,8 +236,16 @@ def test_after_school_play_touches_restore_and_roll_over(browser_and_url):
         assert word.locator(".play-sparkle").evaluate(
             "(el) => getComputedStyle(el).animationName") == "play-word-sparkle"
         assert take_notes(2)[0]["note"] != reset[0]["note"]
+        page.wait_for_function("window.wordVoicePlays.length === 1")
+        expected_range = page.evaluate("""async word => {
+            const {WORD_VOICE, WORD_VOICE_RATE} = await import('./word-voice.js?release=v35');
+            return WORD_VOICE[word].map(samples => samples / WORD_VOICE_RATE);
+        }""", original_words[0])
+        first_voice = page.evaluate("window.wordVoicePlays[0]")
+        assert [first_voice["offset"], first_voice["duration"]] == expected_range
         word.tap()
         take_notes(2)
+        page.wait_for_function("window.wordVoicePlays.length === 2 && window.wordVoicePlays[0].stopped")
         short.tap()
         expect(short).to_have_attribute("data-count", "1")
         take_notes(4 if short_goal == 1 else 1)
@@ -255,6 +277,7 @@ def test_after_school_play_touches_restore_and_roll_over(browser_and_url):
         assert word.locator(".play-picture").evaluate(
             "(el) => getComputedStyle(el).animationName") == "none"
         assert page.evaluate("window.playNotes") == []
+        assert page.evaluate("window.wordVoicePlays.length") == 2
 
         page.clock.fast_forward(4.5 * 60 * 60 * 1000 + 1000)
         page.wait_for_function("""words => JSON.stringify([...document.querySelectorAll(".play-word-name")]
@@ -552,7 +575,7 @@ def test_production_weather_layout_parity_tomorrow_only_and_restore(browser_and_
     try:
         page.goto(url)
         expect(page.locator("#dashboard-shell")).to_have_attribute("data-routine-id", "morning")
-        expect(page.locator("meta[name='family-dashboard-release']")).to_have_attribute("content", "v34")
+        expect(page.locator("meta[name='family-dashboard-release']")).to_have_attribute("content", "v35")
         assert_complete_forecast(page, False)
         expect(native).to_have_count(2)
         for element in native.all():

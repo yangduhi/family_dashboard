@@ -1,5 +1,5 @@
 const CACHE_PREFIX = `family-dashboard:${self.registration.scope}:`;
-const CACHE_VERSION = "v34";
+const CACHE_VERSION = "v35";
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 const SHELL_ASSETS = [
   "./",
@@ -20,6 +20,8 @@ const SHELL_ASSETS = [
   "./local_state_sync.js",
   "./app.js",
   "./stamp-audio.js",
+  "./word-voice.js",
+  "./audio/word-voice.wav",
   "./audio/stamp.wav",
   "./audio/paper.wav",
   "./audio/ready.wav",

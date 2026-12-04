@@ -1,15 +1,15 @@
-import { DAYCARE_SVG, FIXED_LOCATION, STEP_ILLUSTRATIONS, STEP_META, THEMES } from "./assets.js?release=v34";
-import { createStampAudio } from "./stamp-audio.js?release=v34";
-import { getImageMimeType } from "./media_store.js?release=v34";
-import { getRoutine } from "./routines.js?release=v34";
-import { getRoutineSettings, getRunView, migrateLegacyV1, seoulDateKey, validateStateV2 } from "./routine_state.js?release=v34";
-import { bootstrapDashboard, commitCommand, readState, readMirrorMeta, writeMirrorMeta, restoreInitialState, subscribeToState } from "./routine_store.js?release=v34";
-import { loadRoutineMedia, selectRoutineMedia } from "./routine_media.js?release=v34";
-import { createRoutineSettings } from "./routine_settings.js?release=v34";
-import { createLocalStateSync } from "./local_state_sync.js?release=v34";
-import * as afterSchool from "./after_school_view.js?release=v34";
-import { createAfterSchoolPlay } from "./after_school_play.js?release=v34";
-import * as routineWeather from "./routine_weather.js?release=v34";
+import { DAYCARE_SVG, FIXED_LOCATION, STEP_ILLUSTRATIONS, STEP_META, THEMES } from "./assets.js?release=v35";
+import { createStampAudio } from "./stamp-audio.js?release=v35";
+import { getImageMimeType } from "./media_store.js?release=v35";
+import { getRoutine } from "./routines.js?release=v35";
+import { getRoutineSettings, getRunView, migrateLegacyV1, seoulDateKey, validateStateV2 } from "./routine_state.js?release=v35";
+import { bootstrapDashboard, commitCommand, readState, readMirrorMeta, writeMirrorMeta, restoreInitialState, subscribeToState } from "./routine_store.js?release=v35";
+import { loadRoutineMedia, selectRoutineMedia } from "./routine_media.js?release=v35";
+import { createRoutineSettings } from "./routine_settings.js?release=v35";
+import { createLocalStateSync } from "./local_state_sync.js?release=v35";
+import * as afterSchool from "./after_school_view.js?release=v35";
+import { createAfterSchoolPlay } from "./after_school_play.js?release=v35";
+import * as routineWeather from "./routine_weather.js?release=v35";
 
 export const UNDO_HOLD_MS = 1500;
 export const PARENT_HOLD_MS = 3000;
@@ -448,7 +448,8 @@ async function initDashboardApp() {
   const stampAudio = createStampAudio();
   const afterSchoolPlay = createAfterSchoolPlay(document.querySelector("#after-school-play"), {
     attachHoldBehavior,
-    playSound: (action, count) => { if (state.soundEnabled) void stampAudio.learning(action, count); },
+    playSound: (action, value) => { if (state.soundEnabled) void stampAudio.learning(action, value); },
+    prepareWords: stampAudio.prepareWords,
   });
   let stampInputReadyAt = 0;
   let childWritePending = false;

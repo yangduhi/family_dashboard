@@ -1,4 +1,4 @@
-import { advanceAfterSchoolPlay, readAfterSchoolPlay } from "./routine_store.js?release=v34";
+import { advanceAfterSchoolPlay, readAfterSchoolPlay } from "./routine_store.js?release=v35";
 
 // 한글나라 학습 어휘. 동그라미가 표시된 호의 단원을 복습에 우선한다.
 const REVIEW_LESSONS = [
@@ -93,7 +93,7 @@ function countMark(outline) {
   return mark;
 }
 
-export function createAfterSchoolPlay(root, { attachHoldBehavior, playSound }) {
+export function createAfterSchoolPlay(root, { attachHoldBehavior, playSound, prepareWords }) {
   let day;
   let pending = Promise.resolve();
 
@@ -111,6 +111,7 @@ export function createAfterSchoolPlay(root, { attachHoldBehavior, playSound }) {
   function render(dayKey) {
     if (day === dayKey) return;
     day = dayKey;
+    prepareWords();
     const dayNumber = Math.floor(Date.parse(dayKey + "T00:00:00Z") / 86_400_000);
     const goals = [dailyItem(SMALL, dayNumber, 13), dailyItem(LARGE, dayNumber, 83)];
     const words = dailyWords(dayNumber);
@@ -199,7 +200,7 @@ export function createAfterSchoolPlay(root, { attachHoldBehavior, playSound }) {
         touchedWord?.classList.remove("play-word-touched");
         touchedWord = button;
         animate(button, "play-word-touched");
-        playSound("word");
+        playSound("word", word);
       });
       wordList.append(button);
     }

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import textwrap
 from urllib.parse import parse_qs, urlsplit
+import wave
 
 from jsonschema import Draft202012Validator, FormatChecker
 
@@ -50,6 +51,7 @@ def _assert_release_graph(web, release):
         "routine_settings.js", "routine_weather.js", "after_school_view.js", "after_school_play.js", "local_state_sync.js",
         "styles.css", "after_school.css", "routine_settings.css", "word-pictures.png",
         "audio/stamp.wav", "audio/paper.wav", "audio/ready.wav", "audio/ready-3.wav",
+        "word-voice.js", "audio/word-voice.wav",
     }
     assert required <= cached, f"Missing SW assets: {required - cached}"
     for asset in cached:
@@ -92,7 +94,7 @@ def _assert_release_graph(web, release):
 
 def test_integrated_release_graph_and_pages_bundle_stamping_are_consistent(tmp_path):
     web = ROOT / "web"
-    _assert_release_graph(web, "v34")
+    _assert_release_graph(web, "v35")
     workflow = (ROOT / ".github/workflows/deploy-pages.yml").read_text(encoding="utf-8")
     assert 'path: "_site"' in workflow
     assert 'text.replace(f"?release={template}", f"?release={release}")' in workflow
@@ -107,6 +109,26 @@ def test_integrated_release_graph_and_pages_bundle_stamping_are_consistent(tmp_p
     )
     assert run.returncode == 0, run.stderr
     _assert_release_graph(tmp_path / "_site", "sha-abcdef123456")
+
+
+def test_word_voice_pack_covers_every_word_and_contains_only_complete_clips():
+    web = ROOT / "web"
+    deck = (web / "after_school_play.js").read_text(encoding="utf-8").split("const PICTURE_TILES")[0]
+    words = set(re.findall(r'"[^"\n ]+ ([가-힣]+)"', deck))
+    manifest = (web / "word-voice.js").read_text(encoding="utf-8")
+    clips = re.findall(r'^  "([가-힣]+)": \[(\d+), (\d+)\],$', manifest, re.MULTILINE)
+    rate = int(re.search(r"WORD_VOICE_RATE = (\d+);", manifest)[1])
+    assert len(clips) == len(words) > 0
+    assert {word for word, _, _ in clips} == words
+    end = 0
+    for _, start, length in clips:
+        assert int(start) == end
+        assert 0 < int(length) <= rate * 3
+        end += int(length)
+    with wave.open(str(web / "audio/word-voice.wav"), "rb") as source:
+        assert (source.getframerate(), source.getnchannels(), source.getsampwidth()) == (rate, 1, 2)
+        assert source.getnframes() == end
+        assert len(source.readframes(end)) == end * 2
 
 
 def test_canonical_public_response_variants_and_private_fields_are_bounded():
