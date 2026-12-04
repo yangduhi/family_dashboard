@@ -301,6 +301,49 @@ def test_narrow_play_rows_are_visible_and_reachable(browser_and_url, size):
         context.close()
 
 
+@pytest.mark.parametrize("size", [(360, 800), (800, 1280), (1280, 800)])
+def test_hangeul_curriculum_cards_show_full_words_and_matching_pictures(browser_and_url, size):
+    now = datetime(2026, 12, 7, 9, tzinfo=timezone.utc)
+    context, page, url, errors = open_weather_page(browser_and_url, size, now=now, has_touch=True)
+    try:
+        page.goto(url)
+        switch_routine(page, "하원", "after_school")
+        deck = page.locator(".play-word-list")
+        cards = deck.get_by_role("button")
+        labels = deck.locator(".play-word-name")
+        expect(labels).to_have_text(["치약", "칫솔", "휴지", "수건"])
+        expect(deck.locator(".play-picture-art")).to_have_count(2)
+        page.reload()
+        expect(labels).to_have_text(["치약", "칫솔", "휴지", "수건"])
+
+        page.clock.fast_forward(86_400_000)
+        expect(labels).to_have_text(["개구리", "원숭이", "얼룩말", "타조"])
+        expect(deck.locator(".play-picture")).to_have_count(4)
+        expect(deck.locator(".play-picture-art")).to_have_count(1)
+        cards.last.tap()
+        expect(cards.last).to_have_class(re.compile("play-word-touched"))
+
+        page.clock.fast_forward(86_400_000)
+        expect(labels).to_have_text(["주스", "빵", "사탕", "아이스크림"])
+        expect(deck.get_by_role("button", name="아이스크림", exact=True)).to_be_visible()
+        assert cards.evaluate_all("""buttons => buttons.every(button => {
+          const bounds = button.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(button.querySelector(".play-word-name"));
+          return [...range.getClientRects()].every(rect => rect.left >= bounds.left &&
+            rect.right <= bounds.right && rect.top >= bounds.top && rect.bottom <= bounds.bottom);
+        })""")
+        assert page.locator(".play-dots").evaluate_all("""groups => groups.every(group => {
+          const shift = parseFloat(getComputedStyle(group).translate);
+          const number = group.previousElementSibling.getBoundingClientRect();
+          const shapes = group.getBoundingClientRect();
+          return shift <= -2 && shift >= -6 && shapes.left >= number.right;
+        })""")
+        assert errors == []
+    finally:
+        context.close()
+
+
 def switch_routine(page, label, routine_id):
     open_settings(page)
     parent = page.locator("#parent-dialog")
@@ -509,7 +552,7 @@ def test_production_weather_layout_parity_tomorrow_only_and_restore(browser_and_
     try:
         page.goto(url)
         expect(page.locator("#dashboard-shell")).to_have_attribute("data-routine-id", "morning")
-        expect(page.locator("meta[name='family-dashboard-release']")).to_have_attribute("content", "v32")
+        expect(page.locator("meta[name='family-dashboard-release']")).to_have_attribute("content", "v33")
         assert_complete_forecast(page, False)
         expect(native).to_have_count(2)
         for element in native.all():

@@ -48,7 +48,7 @@ def _assert_release_graph(web, release):
         "app.js", "assets.js", "media_store.js", "stamp-audio.js", "supplies.js",
         "routines.js", "routine_state.js", "routine_store.js", "routine_media.js",
         "routine_settings.js", "routine_weather.js", "after_school_view.js", "after_school_play.js", "local_state_sync.js",
-        "styles.css", "after_school.css", "routine_settings.css",
+        "styles.css", "after_school.css", "routine_settings.css", "word-pictures.png",
         "audio/stamp.wav", "audio/paper.wav", "audio/ready.wav", "audio/ready-3.wav",
     }
     assert required <= cached, f"Missing SW assets: {required - cached}"
@@ -92,7 +92,7 @@ def _assert_release_graph(web, release):
 
 def test_integrated_release_graph_and_pages_bundle_stamping_are_consistent(tmp_path):
     web = ROOT / "web"
-    _assert_release_graph(web, "v32")
+    _assert_release_graph(web, "v33")
     workflow = (ROOT / ".github/workflows/deploy-pages.yml").read_text(encoding="utf-8")
     assert 'path: "_site"' in workflow
     assert 'text.replace(f"?release={template}", f"?release={release}")' in workflow

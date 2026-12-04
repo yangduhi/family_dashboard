@@ -106,6 +106,7 @@
   justify-content: center;
   gap: var(--play-dot-gap);
   inline-size: calc(var(--play-dot-columns) * (var(--play-dot-size) + var(--play-dot-gap)) - var(--play-dot-gap));
+  translate: clamp(-6px, -2.5cqi, -2px);
 }
 
 .play-dot {
@@ -159,6 +160,14 @@
   font-family: "Segoe UI Emoji", "Noto Color Emoji", "Apple Color Emoji", sans-serif;
   font-size: clamp(21px, 4vw, 42px);
   line-height: 1.1;
+}
+
+.play-picture-art {
+  display: block;
+  inline-size: 1.14em;
+  block-size: 1.14em;
+  background-image: url("./word-pictures.png");
+  background-size: 300% 200%;
 }
 
 .play-word-name {

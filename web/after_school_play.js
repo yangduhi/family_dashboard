@@ -1,34 +1,25 @@
-import { advanceAfterSchoolPlay, readAfterSchoolPlay } from "./routine_store.js?release=v32";
+import { advanceAfterSchoolPlay, readAfterSchoolPlay } from "./routine_store.js?release=v33";
 
-// Four illustrated, concrete nouns per theme for a short daily look-and-name activity.
-const THEMES = [
-  ["과일", "🍎 사과", "🍌 바나나", "🍓 딸기", "🍇 포도"],
-  ["여름 과일", "🍉 수박", "🍑 복숭아", "🍒 체리", "🍍 파인애플"],
-  ["채소", "🥕 당근", "🥒 오이", "🥔 감자", "🌽 옥수수"],
-  ["꽃", "🌷 튤립", "🌻 해바라기", "🌹 장미", "🌸 벚꽃"],
-  ["탈것", "🚌 버스", "🚆 기차", "🚲 자전거", "✈️ 비행기"],
-  ["일하는 차", "🚒 소방차", "🚑 구급차", "🚓 경찰차", "🚜 트랙터"],
-  ["옷", "👕 티셔츠", "👖 바지", "👗 원피스", "🧦 양말"],
-  ["외출 준비", "👟 운동화", "🧢 모자", "🎒 가방", "☂️ 우산"],
-  ["겨울 옷", "🧤 장갑", "🧣 목도리", "🧥 코트", "🥾 부츠"],
-  ["밥상", "🍚 밥", "🥚 달걀", "🍞 식빵", "🥛 우유"],
-  ["간식", "🍪 쿠키", "🍿 팝콘", "🍦 아이스크림", "🧁 컵케이크"],
-  ["주방", "🥄 숟가락", "🍴 포크와 나이프", "🥣 그릇", "🍳 프라이팬"],
-  ["씻을 때", "🪥 칫솔", "🧼 비누", "🛁 욕조", "🚿 샤워기"],
-  ["집 안", "🛏️ 침대", "🪑 의자", "🚪 문", "🪟 창문"],
-  ["놀이터", "🛝 미끄럼틀", "⚽ 축구공", "🪁 연", "🫧 비눗방울"],
-  ["장난감", "🧸 곰 인형", "🧩 퍼즐", "🎈 풍선", "🎲 주사위"],
-  ["만들기", "✏️ 연필", "🖍️ 크레파스", "✂️ 가위", "🎨 팔레트"],
-  ["동물 친구", "🐶 강아지", "🐱 고양이", "🐰 토끼", "🐹 햄스터"],
-  ["농장 동물", "🐄 소", "🐷 돼지", "🐑 양", "🐔 닭"],
-  ["동물원", "🐘 코끼리", "🦒 기린", "🦁 사자", "🦓 얼룩말"],
-  ["물속 친구", "🐟 물고기", "🐙 문어", "🐢 거북이", "🦀 게"],
-  ["작은 생물", "🦋 나비", "🐝 벌", "🐜 개미", "🐌 달팽이"],
-  ["날씨", "☀️ 해", "☁️ 구름", "🌈 무지개", "❄️ 눈"],
-  ["몸", "👁️ 눈", "👂 귀", "👃 코", "✋ 손"],
-  ["음악", "🥁 북", "🎹 피아노", "🎸 기타", "🎤 마이크"],
-  ["밤하늘", "🌙 달", "⭐ 별", "🚀 로켓", "🌠 별똥별"],
+// 한글나라 학습 어휘. 동그라미가 표시된 호의 단원을 복습에 우선한다.
+const REVIEW_LESSONS = [
+  ["🍉 수박", "🍇 포도", "🍌 바나나", "🍎 사과"], // 02 과일
+  ["👖 바지", "@skirt 치마", "🧦 양말", "🧢 모자"], // 03 옷
+  ["💧 물", "🥛 우유", "🧃 주스", "🍞 빵", "🍬 사탕", "🍦 아이스크림"], // 04 간식
+  ["🧻 휴지", "@towel 수건", "🧼 비누", "☕ 컵", "@toothpaste 치약", "🪥 칫솔"], // 05 세면 도구
+  ["🐶 강아지", "🐱 고양이", "🐤 병아리", "🦆 오리", "🐄 소", "🐖 돼지"], // 08 동물1
+  ["🌳 나무", "🐦 새", "🌸 꽃", "🐝 벌", "🕷️ 거미", "🦋 나비"], // 09 자연
+  ["📕 책", "☂️ 우산", "🎒 가방", "👞 구두", "🧸 인형", "🪑 의자"], // 10 물건1
+  ["🚲 자전거", "🏍️ 오토바이", "🚌 버스", "🚆 기차", "✈️ 비행기", "🚢 배"], // 11 탈것
 ];
+const UPCOMING_LESSONS = [
+  ["🐻 곰", "🦛 하마", "🐯 호랑이", "🦁 사자", "🦒 기린", "🐘 코끼리"], // 14 동물2
+  ["🖍️ 크레파스", "🎺 나팔", "🥁 북", "⚽ 공", "✂️ 가위", "🎈 풍선"], // 15 물건2
+  ["🍠 고구마", "🍅 토마토", "🥒 오이", "🌽 옥수수", "🧅 양파", "🥕 당근"], // 16 채소
+  ["🐸 개구리", "🐒 원숭이", "🦓 얼룩말", "@ostrich 타조", "🐢 거북", "🐊 악어"], // 17 동물3
+  ["@fridge 냉장고", "🎹 피아노", "🕰️ 시계", "@iron 다리미", "📷 카메라", "☎️ 전화기"], // 20 물건3
+  ["🦏 코뿔소", "🦌 사슴", "🐑 양", "🐇 토끼", "🐍 뱀", "🐿️ 다람쥐"], // 21 동물4
+];
+const PICTURE_TILES = ["@skirt", "@towel", "@toothpaste", "@fridge", "@iron", "@ostrich"];
 
 const SMALL = [1, 2, 3, 4, 5];
 const LARGE = [6, 7, 8, 9, 10];
@@ -61,11 +52,34 @@ function dailyItem(items, day, salt) {
   return itemsToday[index];
 }
 
+function dailyWords(day) {
+  const cycle = Math.floor(day / 3);
+  const review = day - cycle * 3 < 2;
+  const lessons = review ? REVIEW_LESSONS : UPCOMING_LESSONS;
+  const lessonDay = review ? day - cycle : cycle;
+  const lesson = dailyItem(lessons, lessonDay, 63);
+  // Each lesson appears once per round. Advance by four within six-word lessons.
+  const start = Math.floor(lessonDay / lessons.length) * 4;
+  return Array.from({ length: 4 }, (_, index) => lesson[(start + index) % lesson.length]);
+}
+
 function element(tag, className, text) {
   const node = document.createElement(tag);
   node.className = className;
   if (text) node.textContent = text;
   return node;
+}
+
+function wordPicture(token) {
+  const tile = PICTURE_TILES.indexOf(token);
+  const picture = element("span", "play-picture", tile < 0 ? token : "");
+  picture.setAttribute("aria-hidden", "true");
+  if (tile >= 0) {
+    const art = element("span", "play-picture-art");
+    art.style.backgroundPosition = `${tile % 3 * 50}% ${Math.floor(tile / 3) * 100}%`;
+    picture.append(art);
+  }
+  return picture;
 }
 
 function countMark(outline) {
@@ -99,7 +113,7 @@ export function createAfterSchoolPlay(root, { attachHoldBehavior, playSound }) {
     day = dayKey;
     const dayNumber = Math.floor(Date.parse(dayKey + "T00:00:00Z") / 86_400_000);
     const goals = [dailyItem(SMALL, dayNumber, 13), dailyItem(LARGE, dayNumber, 83)];
-    const [, ...words] = dailyItem(THEMES, dayNumber, 63);
+    const words = dailyWords(dayNumber);
     const [shape, outline] = dailyItem(COUNT_SHAPES, dayNumber, 47);
     let counts = [0, 0];
     const counters = element("div", "play-counters");
@@ -176,11 +190,11 @@ export function createAfterSchoolPlay(root, { attachHoldBehavior, playSound }) {
       const word = entry.slice(split + 1);
       const button = element("button", "play-word");
       button.type = "button";
-      const picture = element("span", "play-picture", entry.slice(0, split));
+      const picture = wordPicture(entry.slice(0, split));
+      const name = element("span", "play-word-name", word);
       const sparkle = element("span", "play-sparkle", "✦");
-      picture.setAttribute("aria-hidden", "true");
       sparkle.setAttribute("aria-hidden", "true");
-      button.append(picture, element("span", "play-word-name", word), sparkle);
+      button.append(picture, name, sparkle);
       button.addEventListener("click", () => {
         touchedWord?.classList.remove("play-word-touched");
         touchedWord = button;

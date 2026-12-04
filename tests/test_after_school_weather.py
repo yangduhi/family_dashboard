@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULE = (ROOT / "web/routine_weather.js").as_uri() + "?release=v32"
+MODULE = (ROOT / "web/routine_weather.js").as_uri() + "?release=v33"
 UNITS = """
 const units = {
   timezone: 'Asia/Seoul', utc_offset_seconds: 32400,
