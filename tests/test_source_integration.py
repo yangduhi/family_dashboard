@@ -94,7 +94,7 @@ def _assert_release_graph(web, release):
 
 def test_integrated_release_graph_and_pages_bundle_stamping_are_consistent(tmp_path):
     web = ROOT / "web"
-    _assert_release_graph(web, "v36")
+    _assert_release_graph(web, "v37")
     workflow = (ROOT / ".github/workflows/deploy-pages.yml").read_text(encoding="utf-8")
     assert 'path: "_site"' in workflow
     assert 'text.replace(f"?release={template}", f"?release={release}")' in workflow

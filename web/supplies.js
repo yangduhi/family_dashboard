@@ -84,7 +84,8 @@ export function validateSupplies(data) {
   return data.items.every((item) => item && typeof item.label === "string" && item.label.trim() &&
     (nullableText(item.quantity) || (Number.isFinite(item.quantity) && item.quantity > 0)) &&
     nullableText(item.condition) && item.applicableDate === data.targetDate &&
-    Object.hasOwn(sources, item.sourceType) && date(item.sourceDate) && typeof item.sourceRef === "string");
+    Object.hasOwn(sources, item.sourceType) && date(item.sourceDate) && item.sourceDate <= data.targetDate &&
+    typeof item.sourceRef === "string" && /^src-[A-Za-z0-9_-]{1,110}$/.test(item.sourceRef));
 }
 
 function labelFor(data, mode) {
@@ -144,7 +145,18 @@ function audienceLabel(event) {
   return event.ageOneParticipation === "CONFIRMED" ? audience + " · 1세 참여 확인" : audience;
 }
 
-function weekDayCell(value, data, rows, activities, submissions) {
+// The household excludes these routine items from its weekly checklist.
+// Keep the full wording available in notice and calendar details.
+const routineSupply = /(?<![가-힣])(?:원복|운동화|개인\s*물병)(?:을|를|은|는|과|와|만|도)?(?![가-힣])/u;
+const listSeparator = /[,，、/·;+\n]|\s+(?:및|그리고)\s+|(?<=원복|운동화|물병)[과와]\s+|[과와]\s+(?=원복|운동화|개인\s*물병)/u;
+function weeklyListText(value) {
+  const normalized = value.normalize("NFKC");
+  if (!routineSupply.test(normalized)) return value;
+  return normalized.split(listSeparator)
+    .map(part => part.trim()).filter(part => part && !routineSupply.test(part)).join(", ");
+}
+
+function weekDayCell(value, data, rows, activities) {
   const today = value === data.targetDate;
   const cell = document.createElement("li");
   const header = document.createElement("div");
@@ -156,37 +168,42 @@ function weekDayCell(value, data, rows, activities, submissions) {
     header.append(textElement("span", "오늘", "week-today"));
   }
   cell.append(header);
-  const items = today ? data.items : [];
-  const notices = rows.filter(row => row.status === "VERIFIED");
-  if (items.length || notices.length) cell.classList.add("week-has-supplies");
+  let hasSupplies = false;
+  const addSupply = (label, detail) => {
+    hasSupplies = true;
+    cell.append(textElement("strong", label));
+    if (detail) cell.append(textElement("small", detail));
+  };
+  const items = today && data.reasonCode !== "PLANNED_RECHECK_PENDING" ? data.items : [];
   for (const item of items) {
-    cell.append(textElement("strong", [item.label, item.quantity].filter(Boolean).join(" ")));
-    if (item.condition) cell.append(textElement("small", item.condition));
+    const label = weeklyListText(item.label);
+    if (label) {
+      addSupply([label, item.quantity].filter(Boolean).join(" "), item.condition);
+    }
   }
+  const notices = rows.filter(row => row.status === "VERIFIED");
   for (const row of notices) {
-    cell.append(textElement("strong", row.title));
-    if (row.detail) cell.append(textElement("small", row.detail));
+    const title = weeklyListText(row.title);
+    const detail = weeklyListText(row.detail);
+    if (title && (!row.detail || detail)) addSupply(title, detail);
   }
-  for (const event of submissions) {
+  for (const event of activities) {
+    const labels = event.preparations.filter(item => item.dueDate === value)
+      .map(item => weeklyListText(item.label)).filter(Boolean);
+    if (!labels.length) continue;
+    hasSupplies = true;
     const section = document.createElement("section");
     section.className = "week-activity";
     section.append(textElement("strong", event.title + " 준비물 제출"), textElement("small", audienceLabel(event)));
-    for (const item of event.preparations.filter(item => item.dueDate === value)) {
-      section.append(textElement("strong", item.label));
-    }
+    for (const label of labels) section.append(textElement("strong", label));
     cell.append(section);
   }
-  for (const event of activities) {
-    const section = document.createElement("section");
-    section.className = "week-activity";
-    section.append(textElement("strong", event.title + "에 사용"), textElement("small", audienceLabel(event)),
-      preparationList(event));
-    cell.append(section);
-  }
-  if ((today && !data.complete) || (!items.length && !notices.length && (today || (!activities.length && !submissions.length)))) {
+  if (hasSupplies) cell.classList.add("week-has-supplies");
+  if (!hasSupplies || (today && !data.complete)) {
     // An incomplete daily check cannot confirm that an empty future day has no supplies.
     const futureReview = value > data.targetDate && data.state === "NEEDS_REVIEW" && !data.complete;
-    const label = today ? labelFor(data, "result") : rows.length ? "확정된 안내 없음" :
+    const label = today && (data.state !== "READY" || hasSupplies) ? labelFor(data, "result") :
+      today || rows.length ? "확정된 안내 없음" :
       futureReview ? "준비물 확인 중" : "등록된 안내 없음";
     cell.append(textElement("small", label, "week-day-status"));
   }
@@ -237,12 +254,15 @@ function start() {
   const calendarButton = document.getElementById("calendar-button");
   const calendarDialog = document.getElementById("calendar-dialog");
   const calendarMonths = document.getElementById("calendar-months");
-  const monthButtons = [document.getElementById("calendar-current"), document.getElementById("calendar-next")];
   const calendarStatus = document.getElementById("calendar-status");
-  const calendarContent = document.getElementById("calendar-content");
-  const calendarDays = document.getElementById("calendar-days");
-  let renderedCalendar = null;
-  let monthOffset = 0;
+  const monthTemplate = document.getElementById("calendar-month-template");
+  const dateDialog = document.getElementById("calendar-detail");
+  const dateTitle = document.getElementById("calendar-detail-title");
+  const dateEvents = dateDialog.querySelector(".calendar-events");
+  const calendarClose = calendarDialog.querySelector(".dialog-close-btn");
+  let renderedCalendar;
+  let detailDate;
+  const eventsByDate = new Map();
   let current = null;
   let mode = "checking";
   let pending;
@@ -257,99 +277,126 @@ function start() {
     displayedMonday = dates[0];
     week.hidden = !data;
     weekDays.replaceChildren();
-    const reviewList = document.getElementById("week-review-list");
-    reviewList.replaceChildren();
     if (!data) return;
     const notices = (data.weekPreparations ?? data.bulletins ?? []).filter(row =>
-      row.kind === "PREPARATION" && dates.includes(row.date));
+      row.kind === "PREPARATION" && row.sourceDate <= data.targetDate && dates.includes(row.date));
     const activities = [data.monthlyCalendar, data.nextMonthlyCalendar].flatMap(month => month?.events ?? [])
-      .filter(event => event.preparations && event.audience !== "OTHER");
-    weekDays.append(...dates.map(value => weekDayCell(value, data, notices.filter(row => row.date === value),
-      activities.filter(event => event.date === value),
-      activities.filter(event => event.date !== value && event.preparations.some(item => item.dueDate === value)))));
-    const pending = notices.filter(row => row.status === "REVIEW_REQUIRED");
-    document.getElementById("week-review").hidden = pending.length === 0;
-    reviewList.append(...pending.map(row => renderRow(row.title, row.detail,
-      "게시 " + dayLabel(row.sourceDate), "지참일·조건 확인 필요")));
+      .filter(event => event.preparations && (["AGE_ONE", "INCLUDES_ONE", "SHARED"].includes(event.audience) ||
+        event.ageOneParticipation === "CONFIRMED"));
+    weekDays.append(...dates.map(value => weekDayCell(value, data, notices.filter(row => row.date === value), activities)));
   }
 
-  function renderCalendar(data) {
-    const calendar = monthOffset === 0 ? data?.monthlyCalendar : data?.nextMonthlyCalendar;
-    calendarButton.hidden = !data;
-    calendarContent.hidden = !calendar || calendar.status === "PENDING";
-    calendarMonths.hidden = !data || data.state === "AUTH_REQUIRED";
-    monthButtons.forEach((control, offset) => {
-      control.textContent = "";
-      if (data) {
-        const [year, month] = calendarMonthFor(data.targetDate, offset).split("-");
-        control.textContent = year + "년 " + Number(month) + "월";
-      }
-      control.setAttribute("aria-pressed", String(offset === monthOffset));
-    });
-    let message = "월간 일정표 미확인";
-    if (!data) {
-      message = labelFor(null, mode);
-    } else if (data.state === "AUTH_REQUIRED") {
-      message = states.AUTH_REQUIRED;
-    } else if (calendar) {
-      message = "";
-      if (calendar.status === "PENDING") message = "월간 일정표 갱신 대기";
-      else if (!calendar.events.length) {
-        message = calendar.status === "AVAILABLE" ? "등록된 행사 없음" : "아직 확인된 행사가 없습니다";
-      }
-      if (mode === "stale") message = [message, "이전 확인 결과"].filter(Boolean).join(" · ");
+  function calendarMonth(month, snapshot, today) {
+    const panel = monthTemplate.content.firstElementChild.cloneNode(true);
+    const [year, number] = month.split("-");
+    const label = year + "년 " + Number(number) + "월";
+    const title = panel.querySelector("h3");
+    title.id = "calendar-month-" + month;
+    title.textContent = label;
+    panel.setAttribute("aria-labelledby", title.id);
+    const days = panel.querySelector(".calendar-days");
+    days.setAttribute("aria-label", label + " 날짜별 행사");
+    const message = panel.querySelector(".calendar-month-status");
+    if (!snapshot || snapshot.status === "PENDING") {
+      message.textContent = snapshot ? "월간 일정표 갱신 대기" : "월간 일정표 미확인";
+      message.hidden = false;
+    } else if (!snapshot.events.length) {
+      message.textContent = snapshot.status === "AVAILABLE" ? "등록된 행사 없음" : "아직 확인된 행사가 없습니다";
+      message.hidden = false;
     }
-    calendarStatus.hidden = !message;
-    calendarStatus.textContent = message;
-    // A routine poll must not reset focus or scroll inside a day's event list.
-    const contentKey = calendarContent.hidden ? null : JSON.stringify([data.targetDate, calendar]);
-    if (contentKey === renderedCalendar) return;
-    renderedCalendar = contentKey;
-    calendarDays.replaceChildren();
-    if (calendarContent.hidden) return;
-    const day = new Date(calendar.month + "-01T00:00:00Z");
+    for (const event of snapshot?.events ?? []) {
+      if (!eventsByDate.has(event.date)) eventsByDate.set(event.date, []);
+      eventsByDate.get(event.date).push(event);
+    }
+    const day = new Date(month + "-01T00:00:00Z");
     const monthIndex = day.getUTCMonth();
-    const byDate = new Map();
-    for (const event of calendar.events) {
-      if (!byDate.has(event.date)) byDate.set(event.date, []);
-      byDate.get(event.date).push(event);
-    }
     while (day.getUTCMonth() === monthIndex) {
       const value = day.toISOString().slice(0, 10);
       const cell = document.createElement("li");
       const dayOfWeek = day.getUTCDay();
       if (day.getUTCDate() === 1) cell.style.gridColumnStart = String(dayOfWeek + 1);
       if (dayOfWeek === 0 || dayOfWeek === 6) cell.classList.add("calendar-weekend");
-      const time = textElement("time", "", "calendar-date");
+      const time = textElement("time", String(day.getUTCDate()), "calendar-date");
       time.dateTime = value;
       time.setAttribute("aria-label", fullDate.format(day));
-      time.append(textElement("span", String(day.getUTCDate()), "calendar-day-number"),
-        textElement("span", Number(calendar.month.slice(5)) + "월 " + day.getUTCDate() + "일 " + weekday.format(day) + "요일",
-          "calendar-day-long"));
-      if (value === data.targetDate) time.setAttribute("aria-current", "date");
-      cell.append(time);
-      const events = byDate.get(value) ?? [];
-      const eventList = document.createElement("ul");
-      if (events.length) {
-        eventList.className = "calendar-events";
-        eventList.tabIndex = 0;
-        eventList.setAttribute("aria-label", fullDate.format(day) + " 행사 " + events.length + "개");
-        if (events.length > 1) cell.append(textElement("small", events.length + "개", "calendar-count"));
-        cell.append(eventList);
+      if (value === today) time.setAttribute("aria-current", "date");
+      const events = eventsByDate.get(value);
+      if (events) {
+        const trigger = document.createElement("button");
+        trigger.type = "button";
+        trigger.dataset.date = value;
+        trigger.setAttribute("aria-haspopup", "dialog");
+        trigger.setAttribute("aria-controls", dateDialog.id);
+        trigger.setAttribute("aria-label", fullDate.format(day) + " 행사 " + events.length + "개 · " + events[0].title);
+        trigger.append(time);
+        if (events.length > 1) trigger.append(textElement("small", String(events.length), "calendar-count"));
+        trigger.append(textElement("span", events[0].title, "calendar-preview"));
+        cell.append(trigger);
+      } else {
+        cell.append(time);
       }
-      for (const event of events) {
-        const row = document.createElement("li");
-        row.className = "calendar-event";
-        row.dataset.audience = event.audience;
-        if (event.ageOneParticipation) row.dataset.participation = event.ageOneParticipation;
-        row.append(textElement("span", audienceLabel(event), "calendar-audience"),
-          textElement("strong", event.title));
-        if (event.time) row.append(textElement("time", event.time));
-        if (event.preparations) row.append(preparationList(event));
-        eventList.append(row);
-      }
-      calendarDays.append(cell);
+      days.append(cell);
       day.setUTCDate(day.getUTCDate() + 1);
+    }
+    return panel;
+  }
+
+  function renderDateDetails(value) {
+    const events = eventsByDate.get(value);
+    dateTitle.textContent = fullDate.format(new Date(value + "T00:00:00Z"));
+    dateEvents.setAttribute("aria-label", dateTitle.textContent + " 행사 " + events.length + "개");
+    dateEvents.replaceChildren(...events.map(event => {
+      const row = document.createElement("li");
+      row.className = "calendar-event";
+      row.dataset.audience = event.audience;
+      if (event.ageOneParticipation) row.dataset.participation = event.ageOneParticipation;
+      row.append(textElement("strong", event.title), textElement("span", audienceLabel(event), "calendar-audience"));
+      if (event.time) row.append(textElement("time", event.time));
+      if (event.preparations) row.append(preparationList(event));
+      return row;
+    }));
+  }
+
+  function clearDateDetails() {
+    dateEvents.replaceChildren();
+    dateEvents.removeAttribute("aria-label");
+    dateTitle.textContent = "";
+    detailDate = null;
+  }
+
+  function focusCalendarDate(value) {
+    (calendarMonths.querySelector(`button[data-date="${value}"]`) ?? calendarClose).focus({ preventScroll: true });
+  }
+
+  function renderCalendar(data) {
+    const available = data && data.state !== "AUTH_REQUIRED";
+    calendarButton.hidden = !data;
+    const message = !data ? labelFor(null, mode) : !available ? states.AUTH_REQUIRED :
+      mode === "stale" ? "이전 확인 결과" : "";
+    calendarStatus.textContent = message;
+    calendarStatus.hidden = !message;
+    calendarMonths.hidden = !available;
+    const key = available ? JSON.stringify([data.targetDate, data.monthlyCalendar, data.nextMonthlyCalendar]) : null;
+    if (key === renderedCalendar) return;
+    renderedCalendar = key;
+    const focusedDate = document.activeElement?.dataset.date;
+    eventsByDate.clear();
+    calendarMonths.replaceChildren();
+    if (available) {
+      [data.monthlyCalendar, data.nextMonthlyCalendar].forEach((snapshot, offset) => {
+        calendarMonths.append(calendarMonth(calendarMonthFor(data.targetDate, offset), snapshot, data.targetDate));
+      });
+    }
+    if (dateDialog.open) {
+      if (eventsByDate.has(detailDate)) {
+        renderDateDetails(detailDate);
+      } else {
+        dateDialog.close();
+        clearDateDetails();
+        calendarClose.focus({ preventScroll: true });
+      }
+    } else if (focusedDate && calendarDialog.open) {
+      focusCalendarDate(focusedDate);
     }
   }
 
@@ -361,6 +408,12 @@ function start() {
     const items = data?.items ?? [];
     const bulletins = (data?.bulletins ?? []).filter((item) =>
       item.kind !== "INFORMATION" || (item.date !== null && item.date > data.targetDate));
+    for (const row of data?.weekPreparations ?? []) {
+      if (row.status === "REVIEW_REQUIRED" && row.date >= data.targetDate && row.sourceDate <= data.targetDate &&
+          !bulletins.some(other => other.kind === row.kind &&
+          other.date === row.date && other.title === row.title && other.sourceDate === row.sourceDate &&
+          other.status === row.status && other.detail === row.detail)) bulletins.push(row);
+    }
     const hasItems = items.length > 0;
     const hasNotices = bulletins.length > 0 || (data?.weekPreparations ?? []).some(row => row.date >= data.targetDate);
     button.classList.toggle("has-items", hasItems || hasNotices);
@@ -503,16 +556,25 @@ function start() {
   calendarButton.addEventListener("click", () => {
     expireDate();
     if (current && dialog.open) {
-      monthOffset = 0;
       renderCalendar(current);
       calendarDialog.showModal();
     }
   });
-  monthButtons.forEach((control, offset) => control.addEventListener("click", () => {
+  calendarMonths.addEventListener("click", event => {
+    const value = event.target.closest("button[data-date]")?.dataset.date;
+    if (!value) return;
     expireDate();
-    monthOffset = offset;
-    renderCalendar(current);
-  }));
+    if (!calendarDialog.open || !eventsByDate.has(value)) return;
+    detailDate = value;
+    renderDateDetails(value);
+    dateDialog.showModal();
+    dateDialog.querySelector(".dialog-body").scrollTop = 0;
+  });
+  dateDialog.addEventListener("close", () => {
+    if (dateDialog.open) return;
+    if (calendarDialog.open && detailDate) focusCalendarDate(detailDate);
+    clearDateDetails();
+  });
   calendarDialog.addEventListener("close", () => {
     if (dialog.open && !calendarDialog.open) {
       (calendarButton.hidden ? dialog.querySelector(".dialog-close-btn") : calendarButton).focus({ preventScroll: true });

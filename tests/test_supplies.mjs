@@ -69,6 +69,8 @@ test("rejects stale dates and misleading or invalid API results", () => {
     { checkedAt: null },
     { items: [{ ...ready.items[0], applicableDate: "2026-11-20" }] },
     { items: [{ ...ready.items[0], sourceType: "unknown" }] },
+    { items: [{ ...ready.items[0], sourceRef: "" }] },
+    { items: [{ ...ready.items[0], sourceDate: "2026-11-22" }] },
     { state: "toString" },
   ]) assert.equal(validateSupplies({ ...ready, ...fields }), false, JSON.stringify(fields));
 });
