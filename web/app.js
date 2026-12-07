@@ -1,15 +1,15 @@
-import { DAYCARE_SVG, FIXED_LOCATION, STEP_ILLUSTRATIONS, STEP_META, THEMES } from "./assets.js?release=v37";
-import { createStampAudio } from "./stamp-audio.js?release=v37";
-import { getImageMimeType } from "./media_store.js?release=v37";
-import { getRoutine } from "./routines.js?release=v37";
-import { getRoutineSettings, getRunView, migrateLegacyV1, seoulDateKey, validateStateV2 } from "./routine_state.js?release=v37";
-import { bootstrapDashboard, commitCommand, readState, readMirrorMeta, writeMirrorMeta, restoreInitialState, subscribeToState } from "./routine_store.js?release=v37";
-import { loadRoutineMedia, selectRoutineMedia } from "./routine_media.js?release=v37";
-import { createRoutineSettings } from "./routine_settings.js?release=v37";
-import { createLocalStateSync } from "./local_state_sync.js?release=v37";
-import * as afterSchool from "./after_school_view.js?release=v37";
-import { createAfterSchoolPlay } from "./after_school_play.js?release=v37";
-import * as routineWeather from "./routine_weather.js?release=v37";
+import { DAYCARE_SVG, FIXED_LOCATION, STEP_ILLUSTRATIONS, STEP_META, THEMES } from "./assets.js?release=v38";
+import { createStampAudio } from "./stamp-audio.js?release=v38";
+import { getImageMimeType } from "./media_store.js?release=v38";
+import { getRoutine } from "./routines.js?release=v38";
+import { getRoutineSettings, getRunView, migrateLegacyV1, seoulDateKey, validateStateV2 } from "./routine_state.js?release=v38";
+import { bootstrapDashboard, commitCommand, readState, readMirrorMeta, writeMirrorMeta, restoreInitialState, subscribeToState } from "./routine_store.js?release=v38";
+import { loadRoutineMedia, selectRoutineMedia } from "./routine_media.js?release=v38";
+import { createRoutineSettings } from "./routine_settings.js?release=v38";
+import { createLocalStateSync } from "./local_state_sync.js?release=v38";
+import * as afterSchool from "./after_school_view.js?release=v38";
+import { createAfterSchoolPlay } from "./after_school_play.js?release=v38";
+import * as routineWeather from "./routine_weather.js?release=v38";
 
 export const UNDO_HOLD_MS = 1500;
 export const PARENT_HOLD_MS = 3000;

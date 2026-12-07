@@ -94,6 +94,7 @@ function labelFor(data, mode) {
   if (mode === "connect") return "확인 필요 · 연결 후 확인";
   if (!data || (data.state === "PENDING" && data.deadlineState === "MISSED")) return "확인 필요";
   if (data.guardianConfirmation) return "준비물 없음 (보호자 확인)";
+  if (data.state === "READY" && !data.items.length) return "표시할 필수 준비물 없음";
   return states[data.state];
 }
 
@@ -145,15 +146,49 @@ function audienceLabel(event) {
   return event.ageOneParticipation === "CONFIRMED" ? audience + " · 1세 참여 확인" : audience;
 }
 
-// The household excludes these routine items from its weekly checklist.
-// Keep the full wording available in notice and calendar details.
-const routineSupply = /(?<![가-힣])(?:원복|운동화|개인\s*물병)(?:을|를|은|는|과|와|만|도)?(?![가-힣])/u;
-const listSeparator = /[,，、/·;+\n]|\s+(?:및|그리고)\s+|(?<=원복|운동화|물병)[과와]\s+|[과와]\s+(?=원복|운동화|개인\s*물병)/u;
-function weeklyListText(value) {
+function includesAgeOne(event) {
+  return event.audience !== "OTHER" && (["AGE_ONE", "INCLUDES_ONE", "SHARED"].includes(event.audience) ||
+    event.ageOneParticipation === "CONFIRMED");
+}
+
+const routineSupply = /원복|운동화|개인(?:용)?\s*물병/u;
+const listSeparator = /[,，、/·;+\n]|\s+(?:및|그리고)\s+|(?<=원복|운동화|물병)[과와]\s*|[과와]\s*(?=원복|운동화|개인(?:용)?\s*물병)/u;
+function requiredSupplyText(value) {
   const normalized = value.normalize("NFKC");
   if (!routineSupply.test(normalized)) return value;
   return normalized.split(listSeparator)
     .map(part => part.trim()).filter(part => part && !routineSupply.test(part)).join(", ");
+}
+
+// Apply the household rule once, after validating the source response.
+function familySupplies(data) {
+  data.items = data.reasonCode === "PLANNED_RECHECK_PENDING" ? [] : data.items.flatMap(item => {
+    const label = requiredSupplyText(item.label);
+    // A condition or quantity cannot be discarded without changing the instruction.
+    if (!label || routineSupply.test(item.condition ?? "") || routineSupply.test(item.quantity ?? "")) return [];
+    return [{...item, label}];
+  });
+  function preparationRow(row) {
+    if (row.kind !== "PREPARATION") return [row];
+    if (row.status !== "VERIFIED" || !row.date || row.sourceDate > data.targetDate ||
+        row.detail.startsWith("예정 · 당일 재확인")) return [];
+    const title = requiredSupplyText(row.title);
+    const detail = requiredSupplyText(row.detail);
+    return title && (!row.detail || detail) ? [{...row, title, detail}] : [];
+  }
+  if (data.bulletins) data.bulletins = data.bulletins.flatMap(preparationRow);
+  if (data.weekPreparations) data.weekPreparations = data.weekPreparations.flatMap(preparationRow);
+  for (const calendar of [data.monthlyCalendar, data.nextMonthlyCalendar]) {
+    for (const event of calendar?.events ?? []) {
+      if (!event.preparations) continue;
+      event.preparations = event.preparations.flatMap(item => {
+        const label = requiredSupplyText(item.label);
+        return label ? [{...item, label}] : [];
+      });
+      if (!event.preparations.length) delete event.preparations;
+    }
+  }
+  return data;
 }
 
 function weekDayCell(value, data, rows, activities) {
@@ -174,27 +209,21 @@ function weekDayCell(value, data, rows, activities) {
     cell.append(textElement("strong", label));
     if (detail) cell.append(textElement("small", detail));
   };
-  const items = today && data.reasonCode !== "PLANNED_RECHECK_PENDING" ? data.items : [];
-  for (const item of items) {
-    const label = weeklyListText(item.label);
-    if (label) {
-      addSupply([label, item.quantity].filter(Boolean).join(" "), item.condition);
-    }
+  for (const item of today ? data.items : []) {
+    addSupply([item.label, item.quantity].filter(Boolean).join(" "), item.condition);
   }
-  const notices = rows.filter(row => row.status === "VERIFIED");
-  for (const row of notices) {
-    const title = weeklyListText(row.title);
-    const detail = weeklyListText(row.detail);
-    if (title && (!row.detail || detail)) addSupply(title, detail);
+  for (const row of rows) {
+    addSupply(row.title, row.detail);
   }
   for (const event of activities) {
     const labels = event.preparations.filter(item => item.dueDate === value)
-      .map(item => weeklyListText(item.label)).filter(Boolean);
+      .map(item => item.label);
     if (!labels.length) continue;
     hasSupplies = true;
     const section = document.createElement("section");
     section.className = "week-activity";
-    section.append(textElement("strong", event.title + " 준비물 제출"), textElement("small", audienceLabel(event)));
+    const heading = [requiredSupplyText(event.title), "준비물 제출"].filter(Boolean).join(" ");
+    section.append(textElement("strong", heading), textElement("small", audienceLabel(event)));
     for (const label of labels) section.append(textElement("strong", label));
     cell.append(section);
   }
@@ -281,8 +310,7 @@ function start() {
     const notices = (data.weekPreparations ?? data.bulletins ?? []).filter(row =>
       row.kind === "PREPARATION" && row.sourceDate <= data.targetDate && dates.includes(row.date));
     const activities = [data.monthlyCalendar, data.nextMonthlyCalendar].flatMap(month => month?.events ?? [])
-      .filter(event => event.preparations && (["AGE_ONE", "INCLUDES_ONE", "SHARED"].includes(event.audience) ||
-        event.ageOneParticipation === "CONFIRMED"));
+      .filter(event => event.preparations && includesAgeOne(event));
     weekDays.append(...dates.map(value => weekDayCell(value, data, notices.filter(row => row.date === value), activities)));
   }
 
@@ -297,14 +325,18 @@ function start() {
     const days = panel.querySelector(".calendar-days");
     days.setAttribute("aria-label", label + " 날짜별 행사");
     const message = panel.querySelector(".calendar-month-status");
+    const visibleEvents = (snapshot?.events ?? []).filter(includesAgeOne);
     if (!snapshot || snapshot.status === "PENDING") {
       message.textContent = snapshot ? "월간 일정표 갱신 대기" : "월간 일정표 미확인";
       message.hidden = false;
     } else if (!snapshot.events.length) {
       message.textContent = snapshot.status === "AVAILABLE" ? "등록된 행사 없음" : "아직 확인된 행사가 없습니다";
       message.hidden = false;
+    } else if (!visibleEvents.length) {
+      message.textContent = "확인된 1세 행사가 없습니다";
+      message.hidden = false;
     }
-    for (const event of snapshot?.events ?? []) {
+    for (const event of visibleEvents) {
       if (!eventsByDate.has(event.date)) eventsByDate.set(event.date, []);
       eventsByDate.get(event.date).push(event);
     }
@@ -376,16 +408,14 @@ function start() {
     calendarStatus.textContent = message;
     calendarStatus.hidden = !message;
     calendarMonths.hidden = !available;
-    const key = available ? JSON.stringify([data.targetDate, data.monthlyCalendar, data.nextMonthlyCalendar]) : null;
+    const key = available ? JSON.stringify([data.targetDate, data.monthlyCalendar]) : null;
     if (key === renderedCalendar) return;
     renderedCalendar = key;
     const focusedDate = document.activeElement?.dataset.date;
     eventsByDate.clear();
     calendarMonths.replaceChildren();
     if (available) {
-      [data.monthlyCalendar, data.nextMonthlyCalendar].forEach((snapshot, offset) => {
-        calendarMonths.append(calendarMonth(calendarMonthFor(data.targetDate, offset), snapshot, data.targetDate));
-      });
+      calendarMonths.append(calendarMonth(data.targetDate.slice(0, 7), data.monthlyCalendar, data.targetDate));
     }
     if (dateDialog.open) {
       if (eventsByDate.has(detailDate)) {
@@ -407,15 +437,16 @@ function start() {
     login.hidden = dialogLogin.hidden = mode !== "auth";
     const items = data?.items ?? [];
     const bulletins = (data?.bulletins ?? []).filter((item) =>
-      item.kind !== "INFORMATION" || (item.date !== null && item.date > data.targetDate));
+      (item.kind !== "INFORMATION" || (item.date !== null && item.date > data.targetDate)) &&
+      (item.kind !== "PREPARATION" || item.date >= data.targetDate));
     for (const row of data?.weekPreparations ?? []) {
-      if (row.status === "REVIEW_REQUIRED" && row.date >= data.targetDate && row.sourceDate <= data.targetDate &&
+      if (row.date >= data.targetDate &&
           !bulletins.some(other => other.kind === row.kind &&
           other.date === row.date && other.title === row.title && other.sourceDate === row.sourceDate &&
           other.status === row.status && other.detail === row.detail)) bulletins.push(row);
     }
     const hasItems = items.length > 0;
-    const hasNotices = bulletins.length > 0 || (data?.weekPreparations ?? []).some(row => row.date >= data.targetDate);
+    const hasNotices = bulletins.length > 0;
     button.classList.toggle("has-items", hasItems || hasNotices);
     list.hidden = todayTitle.hidden = !hasItems;
     if (hasItems || hasNotices) {
@@ -425,7 +456,7 @@ function start() {
       button.removeAttribute("aria-description");
     }
     const title = labelFor(data, mode);
-    const count = data?.state === "READY" ? ` · 전체 ${items.length}개` :
+    const count = data?.state === "READY" && hasItems ? ` · 전체 ${items.length}개` :
       data?.state === "NEEDS_REVIEW" && items.length ? ` · 확인 ${items.length}개` : "";
     const checkedAt = data?.checkedAt ? new Date(data.checkedAt) : null;
     const checkedDay = checkedAt && kst.format(checkedAt);
@@ -439,7 +470,7 @@ function start() {
     const guidance = data?.state === "NEEDS_REVIEW" && !hasItems && !data.guardianConfirmation ?
         "오늘 준비물 확인이 아직 끝나지 않았어요." : "";
     status.textContent = [title + count, note].filter(Boolean).join(" · ");
-    dialogState.textContent = data?.state === "READY" ? `오늘 준비물 ${items.length}개` : title + count;
+    dialogState.textContent = data?.state === "READY" && hasItems ? `오늘 준비물 ${items.length}개` : title + count;
     dialogNote.hidden = !note;
     dialogNote.textContent = note;
     dialogGuidance.hidden = !guidance;
@@ -462,8 +493,7 @@ function start() {
       }
       groupList.replaceChildren(...rows.map((item) => renderRow(item.title, item.detail,
         `${item.status === "VERIFIED" ? `${bulletinStatuses.VERIFIED} · ` : ""}게시 ${item.sourceDate}`,
-        item.date ? (kind === "PREPARATION" && item.status === "REVIEW_REQUIRED" ? "안내 기준 " : "") +
-          dayLabel(item.date) : kind === "INFORMATION" ? "" : "날짜 미확인",
+        item.date ? dayLabel(item.date) : kind === "INFORMATION" ? "" : "날짜 미확인",
         item.date, item.status === "REVIEW_REQUIRED")));
     }
   }
@@ -532,7 +562,7 @@ function start() {
         observedClientTime = receivedAt;
         if (data.state === "AUTH_REQUIRED" || !validateMonthlyCalendar(data.monthlyCalendar, data.targetDate)) delete data.monthlyCalendar;
         if (data.state === "AUTH_REQUIRED" || !validateMonthlyCalendar(data.nextMonthlyCalendar, data.targetDate, 1)) delete data.nextMonthlyCalendar;
-        update(data, "result");
+        update(familySupplies(data), "result");
       }
     } catch {
       if (!suspended && activeRequest === request) {
@@ -572,7 +602,7 @@ function start() {
   });
   dateDialog.addEventListener("close", () => {
     if (dateDialog.open) return;
-    if (calendarDialog.open && detailDate) focusCalendarDate(detailDate);
+    if (calendarDialog.open && detailDate && !calendarMonths.contains(document.activeElement)) focusCalendarDate(detailDate);
     clearDateDetails();
   });
   calendarDialog.addEventListener("close", () => {

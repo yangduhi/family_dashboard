@@ -41,15 +41,17 @@ def assert_clock_numeral_positions(clock):
         boxes.append((left, top, right, bottom))
 
 
-def assert_calendar_fit(page, calendar, last_dates, screenshot_dir, label):
+def assert_calendar_fit(page, calendar, last_date, screenshot_dir, label):
     original_viewport = page.viewport_size
-    for width, height in [(1280, 800), (1024, 640), (800, 1280), (390, 844), (640, 360), (568, 320)]:
+    for width, height in [(1280, 800), (1024, 640), (800, 1280), (390, 844), (320, 568), (640, 360), (568, 320)]:
         page.set_viewport_size({"width": width, "height": height})
-        panels = calendar.locator(".calendar-month")
-        expect(panels).to_have_count(2)
+        panel = calendar.locator(".calendar-month")
+        expect(panel).to_have_count(1)
         audit = calendar.evaluate("""dialog => {
-            const months = [...dialog.querySelectorAll('.calendar-month')];
-            const measured = [dialog, dialog.querySelector(':scope > .dialog-body'), ...months,
+            const month = dialog.querySelector('.calendar-month');
+            const days = [...month.querySelectorAll('.calendar-days > li')];
+            const {left, top, right, bottom} = days.at(-1).getBoundingClientRect();
+            const measured = [dialog, dialog.querySelector(':scope > .dialog-body'), month,
               ...dialog.querySelectorAll('.calendar-days, .calendar-days > li, .calendar-days button')];
             return {overflowX: Math.max(...measured.map(el => el.scrollWidth - el.clientWidth)),
                     overflowY: Math.max(...measured.map(el => el.scrollHeight - el.clientHeight)),
@@ -59,27 +61,25 @@ def assert_calendar_fit(page, calendar, last_dates, screenshot_dir, label):
                         client: [el.clientWidth, el.clientHeight], scroll: [el.scrollWidth, el.scrollHeight]})),
                     overlaps: [...dialog.querySelectorAll('.calendar-count')].some(count =>
                       count.previousElementSibling.getBoundingClientRect().right > count.getBoundingClientRect().left + 1),
-                    last: months.map(month => {
-                      const days = [...month.querySelectorAll('.calendar-days > li')];
-                      const {left, top, right, bottom} = days.at(-1).getBoundingClientRect();
-                      return {left, top, right, bottom, date: days.at(-1).querySelector('time').dateTime,
-                        rows: new Set(days.map(el => el.offsetTop)).size,
-                        columns: new Set(days.map(el => el.offsetLeft)).size};
-                    })};
+                    wrappedCount: [...dialog.querySelectorAll('.calendar-count')].some(count =>
+                      count.clientHeight > parseFloat(getComputedStyle(count).lineHeight) + 1),
+                    last: {left, top, right, bottom, date: days.at(-1).querySelector('time').dateTime,
+                      rows: new Set(days.map(el => el.offsetTop)).size,
+                      columns: new Set(days.map(el => el.offsetLeft)).size}};
         }""")
         assert audit["overflowX"] <= 1 and audit["overflowY"] <= 1, (width, height, audit)
         assert not audit["overlaps"], (width, height, audit)
-        for actual, expected in zip(audit["last"], last_dates):
-            assert actual["date"] == expected and actual["columns"] == 7
-            assert 0 <= actual["left"] < actual["right"] <= width
-            assert 0 <= actual["top"] < actual["bottom"] <= height
-            last = date.fromisoformat(expected)
-            leading = (last.replace(day=1).weekday() + 1) % 7
-            assert actual["rows"] == math.ceil((leading + last.day) / 7)
-        preview = panels.locator(".calendar-preview").first
-        if width >= 800:
-            expect(preview).to_be_visible()
-            assert preview.evaluate("el => el.clientWidth > 0 && el.clientHeight >= parseFloat(getComputedStyle(el).lineHeight) - 1")
+        assert not audit["wrappedCount"], (width, height, audit)
+        actual = audit["last"]
+        assert actual["date"] == last_date and actual["columns"] == 7
+        assert 0 <= actual["left"] < actual["right"] <= width
+        assert 0 <= actual["top"] < actual["bottom"] <= height
+        last = date.fromisoformat(last_date)
+        leading = (last.replace(day=1).weekday() + 1) % 7
+        assert actual["rows"] == math.ceil((leading + last.day) / 7)
+        preview = panel.locator(".calendar-preview").first
+        expect(preview).to_be_visible()
+        assert preview.evaluate("el => el.clientWidth > 0 && el.clientHeight >= parseFloat(getComputedStyle(el).lineHeight) - 1")
         if screenshot_dir:
             path = Path(screenshot_dir) / f"calendar-{label}-{width}x{height}"
             page.screenshot(path=path.with_suffix(".png"))
@@ -102,7 +102,7 @@ def assert_calendar_weekend_styles(calendar):
             assert (cell["color"] == gray) == (date.fromisoformat(cell["date"]).weekday() >= 5)
 
 
-def test_calendar_six_week_month_fits_in_either_panel(tmp_path):
+def test_calendar_six_week_month_fits_in_one_screen(tmp_path):
     server = start_server(ROOT / "web", store={"items": []}, state_file=tmp_path / "state.json", port=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -115,53 +115,49 @@ def test_calendar_six_week_month_fits_in_either_panel(tmp_path):
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
-            for current_month, next_month, last_dates in [
-                (None, january, ("2026-12-31", "2027-01-31")),
-                (january, {"month": "2027-02", "status": "PENDING", "events": []}, ("2027-01-31", "2027-02-28")),
-            ]:
-                day = last_dates[0]
-                payload = {**fixture, "targetDate": day, "serverNow": day + "T01:00:00Z", "state": "EMPTY",
-                           "items": [], "nextMonthlyCalendar": next_month}
-                if current_month:
-                    payload["monthlyCalendar"] = current_month
-                context = browser.new_context(service_workers="block", timezone_id="America/Los_Angeles")
-                context.route("https://**/*", lambda route: route.abort())
-                context.route(origin, lambda route: route.fulfill(content_type="text/html", body=html))
-                context.route(origin + "api/supplies/today", lambda route: route.fulfill(json=payload))
-                page = context.new_page()
-                page.clock.install(time=datetime.fromisoformat(payload["serverNow"]))
-                page.goto(origin)
-                page.locator("#supplies-button").click()
-                page.locator("#calendar-button").click()
-                calendar = page.locator("#calendar-dialog")
-                expect(calendar.get_by_role("status")).to_have_text(
-                    "월간 일정표 갱신 대기" if current_month else "월간 일정표 미확인")
-                assert_calendar_fit(page, calendar, last_dates, screenshot_dir, day)
-                trigger = calendar.locator('button[data-date="2027-01-31"]')
-                trigger.press("Enter")
-                detail = page.locator("#calendar-detail")
-                expect(detail.locator(".calendar-event")).to_have_count(14)
-                expect(detail.locator(".calendar-event").last).to_contain_text("겨울 행사 14")
-                # A newly invalid snapshot removes only that month's actions, including an open detail.
-                payload["monthlyCalendar" if current_month else "nextMonthlyCalendar"] = {**january, "month": "2027-04"}
-                page.evaluate("window.dispatchEvent(new Event('online'))")
-                expect(detail).to_be_hidden()
-                expect(detail.locator(".calendar-events")).to_be_empty()
-                expect(calendar.get_by_role("button", name="닫기")).to_be_focused()
-                expect(calendar.locator(".calendar-days button")).to_have_count(0)
-                expect(calendar.locator(".calendar-days > li")).to_have_count(sum(int(v[-2:]) for v in last_dates))
-                payload["monthlyCalendar" if current_month else "nextMonthlyCalendar"] = january
-                page.evaluate("window.dispatchEvent(new Event('online'))")
-                trigger.press("Enter")
-                expect(detail.locator(".calendar-event")).to_have_count(14)
-                payload.update(state="AUTH_REQUIRED", complete=False, checkedAt=None, publishedAt=None)
-                page.evaluate("window.dispatchEvent(new Event('online'))")
-                expect(detail).to_be_hidden()
-                expect(calendar.get_by_role("status")).to_have_text("키즈노트 재인증 필요")
-                expect(calendar.locator(".calendar-days > li, .calendar-event")).to_have_count(0)
-                expect(detail.locator("h2")).to_be_empty()
-                expect(calendar.get_by_role("button", name="닫기")).to_be_focused()
-                context.close()
+            payload = {**fixture, "targetDate": "2027-01-01", "serverNow": "2026-12-31T15:01:00Z",
+                       "state": "EMPTY", "items": [], "monthlyCalendar": january,
+                       "nextMonthlyCalendar": {"month": "2027-02", "status": "AVAILABLE", "events": [
+                           {"date": "2027-02-01", "title": "다음 달 행사", "audience": "SHARED"}]}}
+            context = browser.new_context(service_workers="block", timezone_id="America/Los_Angeles")
+            context.route("https://**/*", lambda route: route.abort())
+            context.route(origin, lambda route: route.fulfill(content_type="text/html", body=html))
+            context.route(origin + "api/supplies/today", lambda route: route.fulfill(json=payload))
+            page = context.new_page()
+            page.clock.install(time=datetime.fromisoformat(payload["serverNow"]))
+            page.goto(origin)
+            page.locator("#supplies-button").click()
+            page.locator("#calendar-button").click()
+            calendar = page.locator("#calendar-dialog")
+            assert page.evaluate("new Date().getMonth()") == 11
+            expect(calendar.get_by_role("region", name="2027년 1월", exact=True)).to_be_visible()
+            expect(calendar).not_to_contain_text("다음 달 행사")
+            assert_calendar_fit(page, calendar, "2027-01-31", screenshot_dir, "january")
+            trigger = calendar.locator('button[data-date="2027-01-31"]')
+            trigger.press("Enter")
+            detail = page.locator("#calendar-detail")
+            expect(detail.locator(".calendar-event")).to_have_count(14)
+            expect(detail.locator(".calendar-event").last).to_contain_text("겨울 행사 14")
+            # A newly invalid snapshot clears the open detail and leaves the current month's date grid.
+            payload["monthlyCalendar"] = {**january, "month": "2027-04"}
+            page.evaluate("window.dispatchEvent(new Event('online'))")
+            expect(detail).to_be_hidden()
+            expect(detail.locator(".calendar-events")).to_be_empty()
+            expect(calendar.get_by_role("button", name="닫기")).to_be_focused()
+            expect(calendar.locator(".calendar-days button")).to_have_count(0)
+            expect(calendar.locator(".calendar-days > li")).to_have_count(31)
+            payload["monthlyCalendar"] = january
+            page.evaluate("window.dispatchEvent(new Event('online'))")
+            trigger.press("Enter")
+            expect(detail.locator(".calendar-event")).to_have_count(14)
+            payload.update(state="AUTH_REQUIRED", complete=False, checkedAt=None, publishedAt=None)
+            page.evaluate("window.dispatchEvent(new Event('online'))")
+            expect(detail).to_be_hidden()
+            expect(calendar.get_by_role("status")).to_have_text("키즈노트 재인증 필요")
+            expect(calendar.locator(".calendar-days > li, .calendar-event")).to_have_count(0)
+            expect(detail.locator("h2")).to_be_empty()
+            expect(calendar.get_by_role("button", name="닫기")).to_be_focused()
+            context.close()
             browser.close()
     finally:
         server.shutdown()
@@ -230,17 +226,22 @@ def test_public_pages_shell_never_exposes_private_controls_or_requests(tmp_path)
 
 def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path):
     fixture = json.loads((ROOT / "tests/fixtures/supplies-today.json").read_text(encoding="utf-8"))
-    fixture["monthlyCalendar"] = {"month": "2026-11", "status": "AVAILABLE", "events": [
+    eligible_events = [
         {"date": "2026-11-03", "title": "낙엽 놀이", "audience": "AGE_ONE", "time": "10:00"},
         {"date": "2026-11-03", "title": "동화 산책", "audience": "INCLUDES_ONE"},
         {"date": "2026-11-12", "title": "가족 음악회", "audience": "SHARED"},
+        {"date": "2026-11-19", "title": "합동 체육 놀이", "audience": "UNCONFIRMED",
+         "ageOneParticipation": "CONFIRMED", "time": "10:00"},
+    ]
+    excluded_events = [
+        {"date": "2026-11-03", "title": "큰 반 소풍", "audience": "OTHER"},
+        {"date": "2026-11-03", "title": "예시반 특별 활동", "audience": "UNCONFIRMED"},
         {"date": "2026-11-20", "title": "숲 체험", "audience": "OTHER"},
-        {"date": "2026-11-26", "title": "은빛반 미술 활동", "audience": "UNCONFIRMED"},
-    ]}
-    museum = {"date": "2026-12-07", "title": "박물관 견학", "audience": "UNCONFIRMED"}
-    competition = {"date": "2026-12-11", "title": "체육 대회", "audience": "UNCONFIRMED", "time": "10:00"}
-    december = {"month": "2026-12", "status": "AVAILABLE", "events": [museum, competition]}
-    fixture["nextMonthlyCalendar"] = december
+        {"date": "2026-11-26", "title": "예시반 미술 활동", "audience": "UNCONFIRMED"},
+    ]
+    fixture["monthlyCalendar"] = {"month": "2026-11", "status": "AVAILABLE", "events": [*excluded_events, *eligible_events]}
+    fixture["nextMonthlyCalendar"] = {"month": "2026-12", "status": "AVAILABLE", "events": [
+        {"date": "2026-12-07", "title": "박물관 견학", "audience": "SHARED"}]}
     fixture["items"] = [
         {**fixture["items"][0], "label": f"준비물 {i} " + "긴 한글 이름 " * 8, "condition": "등원하는 날"}
         for i in range(20)
@@ -392,7 +393,8 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             detail = page.locator("#calendar-detail")
             calendar_days = calendar.locator(".calendar-days > li")
             expect(november.locator(".calendar-days > li")).to_have_count(30)
-            expect(december_panel.locator(".calendar-days > li")).to_have_count(31)
+            expect(december_panel).to_have_count(0)
+            expect(calendar_days).to_have_count(30)
             expect(calendar.locator(".calendar-date[aria-current=date]")).to_have_attribute("datetime", fixture["targetDate"])
             expect(november.locator(".calendar-preview").first).to_have_text("낙엽 놀이")
 
@@ -400,8 +402,26 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
                 return calendar.locator(f'button[data-date="{value}"]')
 
             colors = []
-            labels = ["만 1세 전용", "만 1세 포함", "전체 공통", "다른 연령", "대상 미확인"]
-            for event, label in zip(fixture["monthlyCalendar"]["events"], labels):
+            expect(date_button("2026-11-20")).to_have_count(0)
+            expect(date_button("2026-11-26")).to_have_count(0)
+            for event in excluded_events:
+                expect(calendar).not_to_contain_text(event["title"])
+            mixed_day = date_button("2026-11-03")
+            expect(mixed_day.locator(".calendar-count")).to_have_text("2")
+            expect(mixed_day).to_have_accessible_name("2026년 11월 3일 화요일 행사 2개 · 낙엽 놀이")
+            mixed_day.press("Enter")
+            expect(detail.locator(".calendar-event strong")).to_have_text(["낙엽 놀이", "동화 산책"])
+            # Moving to a different date before the queued close event must keep that selection.
+            page.evaluate("""async () => {
+                const dialog = document.getElementById('calendar-detail');
+                const closed = new Promise(resolve => dialog.addEventListener('close', resolve, {once: true}));
+                dialog.close();
+                document.querySelector('#calendar-months button[data-date="2026-11-12"]').focus();
+                await closed;
+            }""")
+            expect(date_button("2026-11-12")).to_be_focused()
+            labels = ["만 1세 전용", "만 1세 포함", "전체 공통", "대상 미확인 · 1세 참여 확인"]
+            for event, label in zip(eligible_events, labels, strict=True):
                 trigger = date_button(event["date"])
                 trigger.press("Enter")
                 entry = detail.locator(".calendar-event").filter(has_text=event["title"])
@@ -426,7 +446,7 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             page.clock.fast_forward(31000)
             trigger = date_button("2026-11-03")
             expect(trigger).to_have_accessible_name("2026년 11월 3일 화요일 행사 14개 · 낙엽 놀이")
-            assert_calendar_fit(page, calendar, ("2026-11-30", "2026-12-31"), screenshot_dir, "overview")
+            assert_calendar_fit(page, calendar, "2026-11-30", screenshot_dir, "overview")
             for width, height, scale in [(1280, 800, 100), (1024, 640, 200), (390, 844, 200)]:
                 page.set_viewport_size({"width": width, "height": height})
                 trigger.press("Enter")
@@ -454,32 +474,19 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
                 expect(trigger).to_be_focused()
                 page.evaluate("document.documentElement.style.removeProperty('font-size')")
 
-            for snapshot, message in [
-                (None, "월간 일정표 미확인"),
-                ({"month": "2026-12", "status": "PENDING", "events": []}, "월간 일정표 갱신 대기"),
-                (fixture["monthlyCalendar"], "월간 일정표 미확인"),
-            ]:
-                payload = {key: value for key, value in fixture.items() if key != "nextMonthlyCalendar"}
-                if snapshot is not None:
-                    payload["nextMonthlyCalendar"] = snapshot
-                response.update(json=payload)
-                page.clock.fast_forward(31000)
-                expect(december_panel.get_by_role("status")).to_have_text(message)
-                expect(december_panel.locator(".calendar-days > li")).to_have_count(31)
-                expect(december_panel.locator(".calendar-days button")).to_have_count(0)
-                expect(november).to_contain_text("낙엽 놀이")
-            untimed = {key: value for key, value in competition.items() if key != "time"}
-            response.update(json={**fixture, "nextMonthlyCalendar": {**december, "events": [museum, untimed]}})
+            confirmed = eligible_events[-1]
+            untimed = {key: value for key, value in confirmed.items() if key != "time"}
+            response.update(json={**fixture, "monthlyCalendar": {**fixture["monthlyCalendar"], "events": [untimed]}})
             page.clock.fast_forward(31000)
-            competition_day = date_button(competition["date"])
-            competition_day.tap()
-            expect(detail).to_contain_text("체육 대회")
+            confirmed_day = date_button(confirmed["date"])
+            confirmed_day.tap()
+            expect(detail).to_contain_text(confirmed["title"])
             expect(detail.locator(".calendar-event time")).to_have_count(0)
             response.update(json=fixture)
             page.clock.fast_forward(31000)
             expect(detail.locator(".calendar-event time")).to_have_text("10:00")
             detail.get_by_role("button", name="닫기").press("Enter")
-            expect(competition_day).to_be_focused()
+            expect(confirmed_day).to_be_focused()
             page.keyboard.press("Escape")
             expect(calendar_button).to_be_focused()
             page.set_viewport_size({"width": 1280, "height": 800})
@@ -488,16 +495,15 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             expect(calendar_button).to_be_focused()
 
             activity = {"date": "2026-11-25", "title": "미술 놀이", "audience": "INCLUDES_ONE",
-                     "preparations": [{"label": "앞치마", "dueDate": "2026-11-25"}]}
+                        "preparations": [{"label": "원복착용"}, {"label": "운동화"}, {"label": "개인물병"},
+                                         {"label": "앞치마", "dueDate": "2026-11-25"}]}
             verified = {"date": activity["date"], "title": "앞치마", "sourceDate": "2026-11-20",
                         "detail": "미술 놀이에 사용", "kind": "PREPARATION", "status": "VERIFIED"}
             saturday = {"date": "2026-11-07", "title": "토요 놀이", "audience": "AGE_ONE"}
             sunday = {"date": "2026-11-08", "title": "일요 놀이", "audience": "INCLUDES_ONE"}
             response.update(json={**fixture, "weekPreparations": [verified],
                                   "monthlyCalendar": {"month": "2026-11", "status": "NEEDS_REVIEW",
-                                      "events": [*fixture["monthlyCalendar"]["events"], activity, saturday, sunday]},
-                                  "nextMonthlyCalendar": {**december, "events": [
-                                      museum, competition, {**saturday, "date": "2026-12-05"}, {**sunday, "date": "2026-12-06"}]}})
+                                      "events": [*fixture["monthlyCalendar"]["events"], activity, saturday, sunday]}})
             page.clock.fast_forward(31000)
             supply_day = dialog.locator("#week-days > li").filter(has_text="앞치마")
             expect(supply_day.locator("time")).to_have_attribute("datetime", "2026-11-25")
@@ -507,14 +513,13 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             expect(calendar.locator("#calendar-status")).to_be_hidden()
             date_button(activity["date"]).tap()
             activity_row = detail.locator(".calendar-event")
-            expect(activity_row).to_contain_text("앞치마")
-            expect(activity_row).to_contain_text("제출일 2026-11-25")
+            expect(activity_row.locator(".activity-preparations li")).to_have_text(["앞치마제출일 2026-11-25"])
             expect(activity_row).not_to_contain_text(re.compile("확인 필요|제출일 미확인"))
             page.keyboard.press("Escape")
             for width, height in [(1280, 800), (390, 844)]:
                 page.set_viewport_size({"width": width, "height": height})
                 assert_calendar_weekend_styles(calendar)
-                for value, label, color in [("2026-11-07", "만 1세 전용", colors[0]), ("2026-12-06", "만 1세 포함", colors[1])]:
+                for value, label, color in [("2026-11-07", "만 1세 전용", colors[0]), ("2026-11-08", "만 1세 포함", colors[1])]:
                     date_button(value).tap()
                     event = detail.locator(".calendar-event")
                     expect(event).to_contain_text(label)
@@ -528,13 +533,17 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
                 expect(november.get_by_role("status")).to_have_text(message)
                 expect(november.locator(".calendar-days > li")).to_have_count(30)
                 expect(november.locator(".calendar-days button")).to_have_count(0)
-                expect(december_panel).to_contain_text(competition["title"])
+                expect(december_panel).to_have_count(0)
+            response.update(json={**fixture, "monthlyCalendar": {**fixture["monthlyCalendar"], "events": excluded_events}})
+            page.clock.fast_forward(31000)
+            expect(november.get_by_role("status")).to_have_text("확인된 1세 행사가 없습니다")
+            expect(november.locator(".calendar-days button")).to_have_count(0)
             response.update(json={key: value for key, value in fixture.items() if key != "monthlyCalendar"})
             page.clock.fast_forward(31000)
             expect(november.get_by_role("status")).to_have_text("월간 일정표 미확인")
             expect(november.locator(".calendar-days > li")).to_have_count(30)
             expect(november.locator(".calendar-days button")).to_have_count(0)
-            expect(december_panel).to_contain_text(competition["title"])
+            expect(december_panel).to_have_count(0)
 
             for invalid in (
                 {"rawText": "비공개 원문"},
@@ -550,11 +559,8 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
                 expect(november.get_by_role("status")).to_have_text("월간 일정표 미확인")
                 expect(november.locator(".calendar-days > li")).to_have_count(30)
                 expect(november.locator(".calendar-days button")).to_have_count(0)
-                expect(december_panel).to_contain_text(competition["title"])
+                expect(december_panel).to_have_count(0)
                 expect(page.locator("#supplies-list li")).to_have_count(20)
-            competition_day.tap()
-            expect(detail.locator(".calendar-event time")).to_have_text("10:00")
-            detail.get_by_role("button", name="닫기").click()
             page.keyboard.press("Escape")
             expect(calendar_button).to_be_focused()
             page.keyboard.press("Escape")
@@ -649,17 +655,15 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             expect(week.locator('[aria-current="date"]')).to_have_count(0)
             for offset in (0, 2, 3):
                 expect(days.nth(offset)).to_contain_text("등록된 안내 없음")
-            expect(days.nth(4)).to_contain_text("확정된 안내 없음")
+            expect(days.nth(4)).to_contain_text("등록된 안내 없음")
             expect(days.nth(1)).to_contain_text("체험 활동 준비")
             expect(days.nth(1)).to_contain_text("여벌 옷 지참")
             expect(days.nth(1)).not_to_contain_text("확인 필요")
             expect(week).not_to_contain_text("미술 앞치마")
-            expect(review_item).to_have_count(1)
-            for text in ("미술 앞치마", "소매 있는 앞치마", "확인 필요"):
-                expect(review_item).to_contain_text(text)
-            for title in ("날짜 미정 준비", "토요 활동 준비"):
-                expect(upcoming).to_contain_text(title)
-                expect(week).not_to_contain_text(title)
+            expect(review_item).to_have_count(0)
+            expect(upcoming).not_to_contain_text("날짜 미정 준비")
+            expect(upcoming).to_contain_text("토요 활동 준비")
+            expect(week).not_to_contain_text("토요 활동 준비")
             for title in ("준비물 0", "인형극", "산책", "출입구 변경"):
                 expect(week).not_to_contain_text(title)
             expect(grid).not_to_contain_text("도서 반납")
@@ -690,7 +694,7 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             expect(grid).not_to_contain_text("체험 활동 준비")
             expect(week).not_to_contain_text("미술 앞치마")
             expect(upcoming).to_contain_text("체험 활동 준비")
-            expect(upcoming).to_contain_text("미술 앞치마")
+            expect(upcoming).not_to_contain_text("미술 앞치마")
             page.set_viewport_size({"width": 390, "height": 500})
             boxes = [day.bounding_box() for day in days.all()]
             assert all(a["x"] == b["x"] and a["y"] + a["height"] <= b["y"] for a, b in zip(boxes, boxes[1:]))
@@ -755,7 +759,7 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             expect(status).to_contain_text("확인 필요")
             expect(status).to_contain_text("11/20 05:21 확인")
             expect(status).not_to_contain_text("마감")
-            expect(page.locator("#supplies-list li")).to_have_count(1)
+            expect(page.locator("#supplies-list li")).to_have_count(0)
             button.tap()
             expect(dialog.locator("#supplies-dialog-status")).to_contain_text("확인 필요")
             page.keyboard.press("Escape")
@@ -773,7 +777,7 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             expect(dialog).to_be_visible()
             # A family auth failure immediately removes every copy of the items.
             expect(days.nth(1)).to_contain_text("여벌 옷 지참")
-            expect(review_item).to_contain_text("미술 앞치마")
+            expect(review_item).to_have_count(0)
             calendar_button.tap()
             expect(calendar).to_contain_text("낙엽 놀이")
             date_button("2026-11-03").tap()
@@ -814,7 +818,13 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
                                          for label in ["원복", "운동화", "개인 물병", "미술 앞치마"]]
             page.clock.fast_forward(31000)
             expect(days.first.locator("strong")).to_have_text(["미술 앞치마 1개"])
-            expect(dialog.locator("#supplies-list li")).to_have_count(4)
+            expect(dialog.locator("#supplies-list li strong")).to_have_text(["미술 앞치마"])
+            expect(dialog.locator("#kidsnote-state")).to_have_text("오늘 준비물 1개")
+            response["json"]["items"] = [{**current_item, "label": "원복착용 및 운동화 착용, 개인물병"}]
+            page.clock.fast_forward(31000)
+            expect(dialog.locator("#supplies-list li")).to_have_count(0)
+            expect(dialog.locator("#kidsnote-state")).to_have_text("표시할 필수 준비물 없음")
+            expect(button).not_to_have_class(re.compile(r"\bhas-items\b"))
             response["json"]["items"] = [current_item]
             page.clock.fast_forward(31000)
             calendar_button.tap()
@@ -862,7 +872,7 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             expect(button).to_be_enabled()
             expect(button).not_to_have_class(re.compile(r"\bhas-items\b"))
 
-            # A December KST target exposes January of the next year even when the current month is absent.
+            # The school week crosses New Year, but the monthly view follows the December KST target.
             ctx.unroute(endpoint)
             year_activity = {"date": "2027-01-01", "title": "김장 활동", "audience": "SHARED",
                              "ageOneParticipation": "CONFIRMED", "preparations": [
@@ -897,17 +907,10 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             year_page.locator("#calendar-button").tap()
             year_calendar = year_page.locator("#calendar-dialog")
             expect(year_calendar.get_by_role("region", name="2026년 12월").get_by_role("status")).to_have_text("월간 일정표 미확인")
-            january = year_calendar.get_by_role("region", name="2027년 1월", exact=True)
-            expect(january.locator(".calendar-days > li")).to_have_count(31)
-            expect(january.locator(".calendar-days > li").nth(3)).to_contain_text("새해 놀이")
-            first_day = january.locator('button[data-date="2027-01-01"]')
-            first_day.tap()
-            january_event = year_page.locator("#calendar-detail .calendar-event")
-            expect(january_event).to_contain_text("1세 참여 확인")
-            expect(january_event.get_by_role("listitem").first).to_contain_text("제출일 미확인")
-            expect(january_event.get_by_role("listitem").last).to_contain_text("제출일 2026-12-31")
-            year_page.keyboard.press("Escape")
-            expect(first_day).to_be_focused()
+            expect(year_calendar.get_by_role("region", name="2027년 1월", exact=True)).to_have_count(0)
+            expect(year_calendar.locator(".calendar-days > li")).to_have_count(31)
+            expect(year_calendar.locator(".calendar-days button")).to_have_count(0)
+            expect(year_calendar).not_to_contain_text("새해 놀이")
             year_page.keyboard.press("Escape")
             expect(year_page.locator("#calendar-button")).to_be_focused()
             year_page.keyboard.press("Escape")
@@ -1088,18 +1091,20 @@ def test_future_empty_supply_days_wait_for_review_without_restoring_items(tmp_pa
                 expect(labels).to_have_text(["등록된 안내 없음"] * 5)
 
             verified = {"kind": "PREPARATION", "status": "VERIFIED", "date": "2026-11-30",
-                        "title": "합성 검증 품목", "detail": "예정 · 당일 재확인", "sourceDate": "2026-11-27"}
+                        "title": "합성 검증 품목", "detail": "등원할 때 제출", "sourceDate": "2026-11-27"}
             review = {**verified, "status": "REVIEW_REQUIRED", "date": "2026-12-01", "title": "합성 검토 품목"}
             activity = {"date": "2026-12-02", "title": "합성 행사", "audience": "INCLUDES_ONE",
                         "preparations": [{"label": "합성 행사 물품", "dueDate": "2026-12-03"}]}
             other = {**activity, "date": "2026-12-04", "title": "다른 대상 행사", "audience": "OTHER"}
-            refresh({**sunday, "weekPreparations": [verified, review],
+            projection = {**verified, "title": "지난 계획 품목", "detail": "예정 · 당일 재확인 · 수량: 1개"}
+            refresh({**sunday, "weekPreparations": [verified, review, projection],
                      "nextMonthlyCalendar": {"month": "2026-12", "status": "AVAILABLE", "events": [activity, other]}})
             expect(days.nth(0)).to_contain_text("합성 검증 품목")
             expect(days.nth(0).locator(".week-day-status")).to_have_count(0)
-            expect(days.nth(1).locator(".week-day-status")).to_have_text("확정된 안내 없음")
+            expect(days.nth(1).locator(".week-day-status")).to_have_text("준비물 확인 중")
             expect(dialog.locator("#kidsnote-week")).not_to_contain_text("합성 검토 품목")
-            expect(dialog.locator("#kidsnote-upcoming-list li").filter(has_text="합성 검토 품목")).to_have_count(1)
+            expect(dialog.locator("#kidsnote-upcoming-list li strong")).to_have_text(["합성 검증 품목"])
+            expect(dialog).not_to_contain_text("지난 계획 품목")
             expect(days.nth(2)).not_to_contain_text("합성 행사")
             expect(days.nth(3)).to_contain_text("합성 행사 물품")
             expect(days.nth(3).locator(".week-day-status")).to_have_count(0)
@@ -1119,6 +1124,7 @@ def test_future_empty_supply_days_wait_for_review_without_restoring_items(tmp_pa
             week = dialog.locator("#kidsnote-week")
             for label in [*routine, "개인물병", "별도 교구"]:
                 expect(week).not_to_contain_text(label)
+                expect(dialog.locator("#kidsnote-upcoming-list")).not_to_contain_text(label)
             expect(days.nth(0)).to_contain_text("세탁한 이불")
             expect(days.nth(1)).to_contain_text("미술 앞치마")
             expect(days.nth(2)).to_contain_text("색연필")
