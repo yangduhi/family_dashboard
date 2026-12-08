@@ -1,4 +1,4 @@
-import { WORD_VOICE, WORD_VOICE_RATE } from "./word-voice.js?release=v39";
+import { WORD_VOICE, WORD_VOICE_RATE } from "./word-voice.js?release=v40";
 
 const CLIPS = {
   stamp: "./audio/stamp.wav",

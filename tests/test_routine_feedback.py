@@ -84,7 +84,7 @@ def test_ready3_contains_exactly_three_chimes_and_preserves_original_finale():
 
 
 def test_audio_unlock_commit_delay_three_four_sequence_hidden_and_stop():
-    module_url = (ROOT / "web/stamp-audio.js").as_uri() + "?release=v39"
+    module_url = (ROOT / "web/stamp-audio.js").as_uri() + "?release=v40"
     result = run_js("""
       let clock=0;const starts=[],stops=[],requests=[];
       globalThis.performance={now:()=>clock};globalThis.document={hidden:false};
@@ -118,7 +118,7 @@ def test_audio_unlock_commit_delay_three_four_sequence_hidden_and_stop():
     assert "paper.wav" in starts[5]["name"]
     assert starts[7]["args"][2] == pytest.approx(1.67)
     assert all(cue["running"] for cue in starts)
-    assert all("release=v39" in request for request in result["requests"])
+    assert all("release=v40" in request for request in result["requests"])
     assert result["stops"]
 
 
@@ -155,7 +155,7 @@ def _open_shell(browser, size, theme="babyshark"):
     page.goto("http://synthetic.test/")
     page.evaluate("""async theme => {
       document.documentElement.dataset.theme=theme;
-      window.presentation=await import('/after_school_view.js?release=v39');
+      window.presentation=await import('/after_school_view.js?release=v40');
       const steps=presentation.AFTER_SCHOOL_STEPS;
       document.querySelector('#cards-grid').innerHTML=steps.map((s,i)=>
         `<article class="step-card ${i?'is-locked':'is-active'}" data-step-id="${s.id}" data-step-state="pending">
@@ -249,7 +249,7 @@ def test_completion_effects_follow_display_order_skip_and_do_not_start_on_render
 
 
 def test_weather_controller_partial_zero_saved_expiry_and_midnight_without_dom():
-    module = (ROOT / "web/routine_weather.js").as_uri() + "?release=v39"
+    module = (ROOT / "web/routine_weather.js").as_uri() + "?release=v40"
     result = run_js("const m=await import(" + json.dumps(module) + ");" + """
       let now=Date.parse('2026-12-04T10:30:00Z');
       const writes=[],notices=[];
@@ -293,7 +293,7 @@ def test_weather_controller_partial_zero_saved_expiry_and_midnight_without_dom()
 
 
 def test_weather_cache_exact_ttl_location_and_request_ownership_without_dom():
-    module = (ROOT / "web/routine_weather.js").as_uri() + "?release=v39"
+    module = (ROOT / "web/routine_weather.js").as_uri() + "?release=v40"
     result = run_js("const m=await import(" + json.dumps(module) + ");" + """
       let now=Date.parse('2026-12-04T10:30:00Z');
       const base={source:'Open-Meteo',locationId:'seoul',fetchedAt:now-m.FORECAST_MAX_AGE_MS,

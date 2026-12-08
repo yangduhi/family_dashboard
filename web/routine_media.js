@@ -4,11 +4,13 @@ import {
   clearMediaBySlot, clearMediaByTheme, getImageMimeType, loadMediaPoolByTheme,
   normalizeRelPath, extractDisplayName, parseZipEntries, pickRandomFromPool, putMediaItems,
   MAX_ZIP_ENTRY_BYTES, matchNumberblocksThemes,
-} from "./media_store.js?release=v39";
+} from "./media_store.js?release=v40";
 
 export const ROUTINE_MEDIA_DB_NAME = "family_dashboard_media_v2";
 export const ROUTINE_MEDIA_STORE = "mediaPool";
 export const AFTER_SCHOOL_STEP_IDS = Object.freeze(["shoes_away", "outerwear_away", "bag_away", "wash_hands"]);
+export const IMPORT_BATCH_MAX_BYTES = 16 * 1024 * 1024;
+export const IMPORT_BATCH_MAX_ITEMS = 4;
 
 export function routineStepIds(routineId) {
   if (routineId === "morning") return STEP_IDS;
@@ -166,31 +168,82 @@ export function resolveRoutineStepMedia({ document, routineId, themeId, stepId, 
   return { url: defaultUrl, source: "default", recordId: null };
 }
 
-export async function importRoutineMedia({ routineId, themeId, stepId, files }) {
+export async function importRoutineMedia({
+  routineId,
+  themeId,
+  stepId,
+  files,
+  batchMaxBytes = IMPORT_BATCH_MAX_BYTES,
+  batchMaxItems = IMPORT_BATCH_MAX_ITEMS,
+  onProgress = null,
+}) {
   validateMediaScope({ routineId, themeId, stepId });
   let saved = 0;
   let unclassified = 0;
   const byTheme = Object.fromEntries(SUPPORTED_THEMES.map((theme) => [theme, 0]));
   const groups = new Map();
-  const add = (path, blob) => {
-    const meta = stepId ? { theme: themeId, step: stepId, relPath: normalizeRelPath(path), mimeType: getImageMimeType(path) }
-      : classifyRoutineMediaPath(path, { routineId, themeId });
-    if (!meta?.mimeType) { unclassified += 1; return; }
+  let bufferedItems = 0;
+  let bufferedBytes = 0;
+
+  const classify = (path) => {
+    const relPath = normalizeRelPath(path);
+    const meta = stepId
+      ? { theme: themeId, step: stepId, relPath, mimeType: getImageMimeType(relPath) }
+      : classifyRoutineMediaPath(relPath, { routineId, themeId });
+    return meta?.mimeType ? meta : null;
+  };
+
+  const flush = async () => {
+    if (!groups.size) return;
+    const pendingGroups = [...groups.values()];
+    groups.clear();
+    bufferedItems = 0;
+    bufferedBytes = 0;
+    for (const group of pendingGroups) {
+      const count = await putRoutineMedia(group);
+      saved += count;
+      byTheme[group.themeId] += count;
+    }
+    onProgress?.({ saved, unclassified });
+  };
+
+  const add = async (meta, blob) => {
     const key = `${meta.theme}:${meta.step}`;
     if (!groups.has(key)) groups.set(key, { routineId, themeId: meta.theme, stepId: meta.step, items: [] });
     groups.get(key).items.push({ relPath: meta.relPath, blob });
+    bufferedItems += 1;
+    bufferedBytes += blob.size || 0;
+    if (bufferedItems >= batchMaxItems || bufferedBytes >= batchMaxBytes) {
+      await flush();
+    }
   };
+
   for (const file of files) {
     if (/\.zip$/i.test(file.name)) {
-      for await (const entry of parseZipEntries(file)) {
-        add(entry.path, new Blob([entry.bytes], { type: getImageMimeType(entry.path) || "" }));
+      let currentMeta = null;
+      const shouldReadEntry = (entryPath) => {
+        const meta = classify(entryPath);
+        if (!meta) {
+          unclassified += 1;
+          return false;
+        }
+        currentMeta = meta;
+        return true;
+      };
+      for await (const entry of parseZipEntries(file, { shouldReadEntry })) {
+        const meta = currentMeta;
+        currentMeta = null;
+        await add(meta, new Blob([entry.bytes], { type: meta.mimeType }));
       }
-    } else add(file.webkitRelativePath || file.name, file);
+    } else {
+      const meta = classify(file.webkitRelativePath || file.name);
+      if (!meta) {
+        unclassified += 1;
+        continue;
+      }
+      await add(meta, file);
+    }
   }
-  for (const group of groups.values()) {
-    const count = await putRoutineMedia(group);
-    saved += count;
-    byTheme[group.themeId] += count;
-  }
+  await flush();
   return { saved, unclassified, byTheme };
 }

@@ -279,7 +279,9 @@ export async function* parseZipEntries(source, options = {}) {
     }
 
     const compressedBytes = await readByteRange(source, dataStart, dataEnd);
-    const bytes = method === 0 ? new Uint8Array(compressedBytes) : await inflateDeflateRaw(compressedBytes);
+    const bytes = method === 0
+      ? (source instanceof Uint8Array ? compressedBytes.slice() : compressedBytes)
+      : await inflateDeflateRaw(compressedBytes);
 
     if (bytes.byteLength !== uncompressedSize) {
       throw new Error(`ZIP 해제 크기 불일치: ${entryPath}`);

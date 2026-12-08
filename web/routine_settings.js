@@ -1,10 +1,10 @@
-import * as assets from "./assets.js?release=v39";
-import { getRoutineSettings, seoulDateKey } from "./routine_state.js?release=v39";
-import { afterSchoolArt } from "./after_school_view.js?release=v39";
+import * as assets from "./assets.js?release=v40";
+import { getRoutineSettings, seoulDateKey } from "./routine_state.js?release=v40";
+import { afterSchoolArt } from "./after_school_view.js?release=v40";
 import {
   loadRoutineMedia, clearRoutineMedia, importRoutineMedia, routineStepIds,
   selectRoutineMedia, resolveRoutineStepMedia,
-} from "./routine_media.js?release=v39";
+} from "./routine_media.js?release=v40";
 
 const MODE_LABEL = { morning: "등원", after_school: "하원" };
 const AFTER_TITLES = ["신발 정리", "겉옷 정리", "가방 정리", "손 씻기"];
@@ -364,7 +364,14 @@ export function createRoutineSettings({
   }
 
   async function importFiles(target, files) {
-    const result = await media.importRoutineMedia({ ...target, files });
+    if (isVisible(target)) note("파일을 확인하고 저장하는 중...", "media-pool-status");
+    const result = await media.importRoutineMedia({
+      ...target,
+      files,
+      onProgress: ({ saved }) => {
+        if (isVisible(target)) note(`저장 중... ${saved}개 완료`, "media-pool-status");
+      },
+    });
     const themes = Object.keys(result.byTheme || {}).filter((themeId) => result.byTheme[themeId] > 0);
     for (const themeId of themes.length ? themes : [target.themeId]) {
       const imported = { ...target, themeId, expectedRevision: getDocument().revision };

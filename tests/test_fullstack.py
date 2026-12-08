@@ -220,7 +220,7 @@ def test_web_ui_contracts_and_js_logic() -> None:
 
     # Relative PWA paths for subpath HTTPS hosting (GitHub Pages / Cloudflare Pages)
     release = re.search(r'^const CACHE_VERSION = "([^"]+)";$', sw_js, re.M)[1]
-    assert release == "v39"
+    assert release == "v40"
     assert 'href="./manifest.json"' in html
     assert f'href="./styles.css?release={release}"' in html
     assert f'src="./app.js?release={release}"' in html

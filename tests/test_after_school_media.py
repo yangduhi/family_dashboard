@@ -39,8 +39,8 @@ def routine_page():
 
 def test_scoped_media_storage_and_legacy_deletion(routine_page):
     result = routine_page.evaluate("""async () => {
-      const m = await import('./routine_media.js?release=v39');
-      const old = await import('./media_store.js?release=v39');
+      const m = await import('./routine_media.js?release=v40');
+      const old = await import('./media_store.js?release=v40');
       const scope = {routineId:'after_school', themeId:'tayo', stepId:'bag_away'};
       const item = {relPath:'same.gif', blob:new Blob(['synthetic'],{type:'image/gif'})};
       await m.putRoutineMedia({...scope, items:[item]});
@@ -63,7 +63,7 @@ def test_scoped_media_storage_and_legacy_deletion(routine_page):
 
 def test_strict_media_scopes_and_zip_classification(routine_page):
     result = routine_page.evaluate("""async () => {
-      const m = await import('./routine_media.js?release=v39');
+      const m = await import('./routine_media.js?release=v40');
       const scope = {routineId:'after_school',themeId:'tayo',stepId:'bag_away'};
       const invalid = [];
       for (const bad of [{routineId:'night'}, {themeId:'other'}, {stepId:'step4'}]) {
@@ -114,7 +114,7 @@ def test_strict_media_scopes_and_zip_classification(routine_page):
 
 def test_all_theme_slots_sources_reroll_and_deleted_selection_fallback(routine_page):
     result = routine_page.evaluate("""async () => {
-      const m = await import('./routine_media.js?release=v39');
+      const m = await import('./routine_media.js?release=v40');
       const themes = ['babyshark','pororo','tayo','numberblocks','numberblocks610'];
       const document = {preferences:{customImages:{}}, afterSchoolImages:{}, afterSchoolImagesByTheme:{}};
       const results = [];
@@ -161,7 +161,7 @@ def test_zip_import_reports_unclassified_and_keeps_other_modes(routine_page):
         zipped.writestr('bag_away/wash_hands.gif', b'ambiguous')
         zipped.writestr('unknown.gif', b'unknown')
     result = routine_page.evaluate("""async bytes => {
-      const m = await import('./routine_media.js?release=v39');
+      const m = await import('./routine_media.js?release=v40');
       const result = await m.importRoutineMedia({routineId:'after_school',themeId:'babyshark',
         files:[new File([new Uint8Array(bytes)],'synthetic.zip',{type:'application/zip'})]});
       const tayo=await m.loadRoutineMedia({routineId:'after_school',themeId:'tayo'});
@@ -171,3 +171,44 @@ def test_zip_import_reports_unclassified_and_keeps_other_modes(routine_page):
     }""", list(archive.getvalue()))
     assert result == {'saved': 2, 'unclassified': 2, 'tayo': 1, 'pororo': 1, 'morning': 0,
                       'byTheme': {'babyshark':0,'pororo':1,'tayo':1,'numberblocks':0,'numberblocks610':0}}
+
+
+def test_streaming_zip_import_skips_unclassified_and_flushes_in_batches(routine_page):
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, 'w', zipfile.ZIP_STORED) as zipped:
+        zipped.writestr('after_school/numberblocks610/shoes_away/s1.gif', b'GIF89a-1')
+        zipped.writestr('posters/skip.png', b'GOODDATA123')
+        zipped.writestr('after_school/numberblocks610/outerwear_away/s2.gif', b'GIF89a-2')
+        zipped.writestr('README.md', b'ignored text')
+        zipped.writestr('after_school/numberblocks610/bag_away/s3.gif', b'GIF89a-3')
+        zipped.writestr('after_school/numberblocks610/wash_hands/s4.gif', b'GIF89a-4')
+        zipped.writestr('after_school/numberblocks610/shoes_away/s5.gif', b'GIF89a-5')
+    # Corrupt the unclassified poster payload so reading it would fail CRC-32 if pre-filter failed.
+    raw_zip = bytearray(archive.getvalue().replace(b'GOODDATA123', b'CORRUPTDATA'))
+    result = routine_page.evaluate("""async bytes => {
+      const m = await import('./routine_media.js?release=v40');
+      const progress = [];
+      const result = await m.importRoutineMedia({
+        routineId: 'after_school',
+        themeId: 'babyshark',
+        files: [new File([new Uint8Array(bytes)], 'stream.zip', {type: 'application/zip'})],
+        batchMaxItems: 2,
+        onProgress: (p) => progress.push(p.saved),
+      });
+      const pool = await m.loadRoutineMedia({routineId: 'after_school', themeId: 'numberblocks610'});
+      const texts = {};
+      for (const [step, items] of Object.entries(pool)) {
+        texts[step] = await Promise.all(items.map(async i => [i.displayName, await i.blob.text()]));
+      }
+      return {result, progress, texts};
+    }""", list(raw_zip))
+    assert result['result'] == {
+        'saved': 5,
+        'unclassified': 2,
+        'byTheme': {'babyshark': 0, 'pororo': 0, 'tayo': 0, 'numberblocks': 0, 'numberblocks610': 5},
+    }
+    assert result['progress'] == [2, 4, 5]
+    assert sorted(result['texts']['shoes_away']) == [['s1.gif', 'GIF89a-1'], ['s5.gif', 'GIF89a-5']]
+    assert result['texts']['outerwear_away'] == [['s2.gif', 'GIF89a-2']]
+    assert result['texts']['bag_away'] == [['s3.gif', 'GIF89a-3']]
+    assert result['texts']['wash_hands'] == [['s4.gif', 'GIF89a-4']]

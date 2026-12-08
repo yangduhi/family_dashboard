@@ -1,4 +1,4 @@
-import { advanceAfterSchoolPlay, readAfterSchoolPlay } from "./routine_store.js?release=v39";
+import { advanceAfterSchoolPlay, readAfterSchoolPlay } from "./routine_store.js?release=v40";
 
 // 한글나라 학습 어휘. 동그라미가 표시된 호의 단원을 복습에 우선한다.
 const REVIEW_LESSONS = [
