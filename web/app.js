@@ -1,15 +1,15 @@
-import { DAYCARE_SVG, FIXED_LOCATION, STEP_ILLUSTRATIONS, STEP_META, THEMES } from "./assets.js?release=v38";
-import { createStampAudio } from "./stamp-audio.js?release=v38";
-import { getImageMimeType } from "./media_store.js?release=v38";
-import { getRoutine } from "./routines.js?release=v38";
-import { getRoutineSettings, getRunView, migrateLegacyV1, seoulDateKey, validateStateV2 } from "./routine_state.js?release=v38";
-import { bootstrapDashboard, commitCommand, readState, readMirrorMeta, writeMirrorMeta, restoreInitialState, subscribeToState } from "./routine_store.js?release=v38";
-import { loadRoutineMedia, selectRoutineMedia } from "./routine_media.js?release=v38";
-import { createRoutineSettings } from "./routine_settings.js?release=v38";
-import { createLocalStateSync } from "./local_state_sync.js?release=v38";
-import * as afterSchool from "./after_school_view.js?release=v38";
-import { createAfterSchoolPlay } from "./after_school_play.js?release=v38";
-import * as routineWeather from "./routine_weather.js?release=v38";
+import { DAYCARE_SVG, FIXED_LOCATION, STEP_ILLUSTRATIONS, STEP_META, THEMES } from "./assets.js?release=v39";
+import { createStampAudio } from "./stamp-audio.js?release=v39";
+import { getImageMimeType } from "./media_store.js?release=v39";
+import { getRoutine } from "./routines.js?release=v39";
+import { getRoutineSettings, getRunView, migrateLegacyV1, seoulDateKey, validateStateV2 } from "./routine_state.js?release=v39";
+import { bootstrapDashboard, commitCommand, readState, readMirrorMeta, writeMirrorMeta, restoreInitialState, subscribeToState } from "./routine_store.js?release=v39";
+import { loadRoutineMedia, selectRoutineMedia } from "./routine_media.js?release=v39";
+import { createRoutineSettings } from "./routine_settings.js?release=v39";
+import { createLocalStateSync } from "./local_state_sync.js?release=v39";
+import * as afterSchool from "./after_school_view.js?release=v39";
+import { createAfterSchoolPlay } from "./after_school_play.js?release=v39";
+import * as routineWeather from "./routine_weather.js?release=v39";
 
 export const UNDO_HOLD_MS = 1500;
 export const PARENT_HOLD_MS = 3000;
@@ -69,11 +69,13 @@ export function createDefaultState(todayStr = formatDateISO()) {
       mascot_pororo: null,
       mascot_tayo: null,
       mascot_numberblocks: null,
+      mascot_numberblocks610: null,
       stamp: null,
       stamp_babyshark: null,
       stamp_pororo: null,
       stamp_tayo: null,
       stamp_numberblocks: null,
+      stamp_numberblocks610: null,
       step1: null,
       step2: null,
       step3: null,

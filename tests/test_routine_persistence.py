@@ -15,9 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 NOW = "2026-12-02T03:00:00Z"
 TODAY = "2026-12-02"
 HARNESS = """async () => {
-  window.store = await import('/web/routine_store.js?release=v38');
-  window.state = await import('/web/routine_state.js?release=v38');
-  window.routines = await import('/web/routines.js?release=v38');
+  window.store = await import('/web/routine_store.js?release=v39');
+  window.state = await import('/web/routine_state.js?release=v39');
+  window.routines = await import('/web/routines.js?release=v39');
   window.now = new Date('2026-12-02T03:00:00Z');
   window.ctx = {dateKey:'2026-12-02',routineId:'after_school'};
   window.boot = () => store.bootstrapDashboard(now);

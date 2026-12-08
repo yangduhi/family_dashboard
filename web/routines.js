@@ -1,11 +1,11 @@
-import { STEP_META } from "./assets.js?release=v38";
+import { STEP_META } from "./assets.js?release=v39";
 
 export const MORNING_STEP_IDS = Object.freeze(["step1", "step2", "step3", "step4"]);
 export const AFTER_SCHOOL_STEP_IDS = Object.freeze([
   "shoes_away", "outerwear_away", "bag_away", "wash_hands",
 ]);
 export const ROUTINE_IDS = Object.freeze(["morning", "after_school"]);
-export const THEME_IDS = Object.freeze(["babyshark", "pororo", "tayo", "numberblocks"]);
+export const THEME_IDS = Object.freeze(["babyshark", "pororo", "tayo", "numberblocks", "numberblocks610"]);
 
 const afterSchoolTitles = ["신발 정리", "겉옷 정리", "가방 정리", "손 씻기"];
 const afterSchoolInstructions = [

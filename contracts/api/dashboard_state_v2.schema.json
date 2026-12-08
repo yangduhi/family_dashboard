@@ -45,7 +45,8 @@
             "babyshark",
             "pororo",
             "tayo",
-            "numberblocks"
+            "numberblocks",
+            "numberblocks610"
           ],
           "description": "부모 설정 창에서만 전환 가능한 대시보드 테마"
         },
@@ -147,6 +148,13 @@
               ],
               "maxLength": 2000000
             },
+            "mascot_numberblocks610": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 2000000
+            },
             "stamp": {
               "type": [
                 "string",
@@ -176,6 +184,13 @@
               "maxLength": 2000000
             },
             "stamp_numberblocks": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 2000000
+            },
+            "stamp_numberblocks610": {
               "type": [
                 "string",
                 "null"
@@ -265,7 +280,7 @@
         },
         "customImages": {
           "type": "object",
-          "description": "하원 전용 마스코트·도장 구성. 공통 mascot/stamp와 네 테마별 키만 허용한다. 생략·null의 폴백은 이 전용 구성 안에서만 수행하고 등원 customImages는 조회하지 않는다.",
+          "description": "하원 전용 마스코트·도장 구성. 공통 mascot/stamp와 다섯 테마별 키만 허용한다. 생략·null의 폴백은 이 전용 구성 안에서만 수행하고 등원 customImages는 조회하지 않는다.",
           "properties": {
             "mascot": {
               "$ref": "#/properties/preferences/properties/customImages/properties/mascot"
@@ -282,6 +297,9 @@
             "mascot_numberblocks": {
               "$ref": "#/properties/preferences/properties/customImages/properties/mascot_numberblocks"
             },
+            "mascot_numberblocks610": {
+              "$ref": "#/properties/preferences/properties/customImages/properties/mascot_numberblocks610"
+            },
             "stamp": {
               "$ref": "#/properties/preferences/properties/customImages/properties/stamp"
             },
@@ -296,6 +314,9 @@
             },
             "stamp_numberblocks": {
               "$ref": "#/properties/preferences/properties/customImages/properties/stamp_numberblocks"
+            },
+            "stamp_numberblocks610": {
+              "$ref": "#/properties/preferences/properties/customImages/properties/stamp_numberblocks610"
             }
           },
           "additionalProperties": false
@@ -350,7 +371,7 @@
     },
     "afterSchoolImagesByTheme": {
       "type": "object",
-      "description": "R5: 선택 필드. 등록한 테마와 행동 키만 포함하는 최대 16슬롯이다. 빈 맵·키 생략·null은 하원 공통 afterSchoolImages를 참조한다. 등원 그림이나 afterSchoolSettings.customImages에 행동 그림을 넣지 않는다.",
+      "description": "R5: 선택 필드. 등록한 테마와 행동 키만 포함하는 최대 20슬롯이다. 빈 맵·키 생략·null은 하원 공통 afterSchoolImages를 참조한다. 등원 그림이나 afterSchoolSettings.customImages에 행동 그림을 넣지 않는다.",
       "properties": {
         "babyshark": {
           "$ref": "#/$defs/afterSchoolThemeImages"
@@ -362,6 +383,9 @@
           "$ref": "#/$defs/afterSchoolThemeImages"
         },
         "numberblocks": {
+          "$ref": "#/$defs/afterSchoolThemeImages"
+        },
+        "numberblocks610": {
           "$ref": "#/$defs/afterSchoolThemeImages"
         }
       },
@@ -735,6 +759,24 @@
                 }
               },
               "additionalProperties": false
+            },
+            "numberblocks610": {
+              "type": "object",
+              "properties": {
+                "step1": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "step2": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "step3": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "step4": {
+                  "$ref": "#/$defs/mediaRecordId"
+                }
+              },
+              "additionalProperties": false
             }
           },
           "additionalProperties": false
@@ -987,6 +1029,24 @@
               "additionalProperties": false
             },
             "numberblocks": {
+              "type": "object",
+              "properties": {
+                "shoes_away": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "outerwear_away": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "bag_away": {
+                  "$ref": "#/$defs/mediaRecordId"
+                },
+                "wash_hands": {
+                  "$ref": "#/$defs/mediaRecordId"
+                }
+              },
+              "additionalProperties": false
+            },
+            "numberblocks610": {
               "type": "object",
               "properties": {
                 "shoes_away": {

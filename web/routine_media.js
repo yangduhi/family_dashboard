@@ -3,8 +3,8 @@ import {
   SUPPORTED_THEMES, STEP_IDS, buildMediaRecordId, classifyMediaPath,
   clearMediaBySlot, clearMediaByTheme, getImageMimeType, loadMediaPoolByTheme,
   normalizeRelPath, extractDisplayName, parseZipEntries, pickRandomFromPool, putMediaItems,
-  MAX_ZIP_ENTRY_BYTES,
-} from "./media_store.js?release=v38";
+  MAX_ZIP_ENTRY_BYTES, matchNumberblocksThemes,
+} from "./media_store.js?release=v39";
 
 export const ROUTINE_MEDIA_DB_NAME = "family_dashboard_media_v2";
 export const ROUTINE_MEDIA_STORE = "mediaPool";
@@ -50,9 +50,12 @@ export function classifyRoutineMediaPath(path, { routineId, themeId }) {
     babyshark: /아기상어|(?:아빠|엄마|할머니|할아버지)상어|shark/i,
     pororo: /뽀로로|pororo|crong|eddy|loopy|petty/i,
     tayo: /타요|로기|라니|가니|(?:^|[\/_. -])(?:tayo|rogi|lani|gani)(?=$|[\/_. -])/i,
-    numberblocks: /넘버\s*블록스|(?:^|[\/_. -])number[ _-]?blocks(?=$|[\/_. -])/i,
   };
-  const themes = SUPPORTED_THEMES.filter((theme) => themeNames[theme].test(relPath));
+  const themes = ["babyshark", "pororo", "tayo"].filter((theme) => themeNames[theme].test(relPath));
+  const nb = matchNumberblocksThemes(relPath);
+  if (nb.is610) themes.push("numberblocks610");
+  if (nb.is15) themes.push("numberblocks");
+  else if (nb.isGeneric) themes.push(themeId === "numberblocks610" ? "numberblocks610" : "numberblocks");
   if (matches.length !== 1 || themes.length > 1) return null;
   return { theme: themes[0] || themeId, step: matches[0], relPath,
     displayName: extractDisplayName(relPath), mimeType };
@@ -156,7 +159,7 @@ export function resolveRoutineStepMedia({ document, routineId, themeId, stepId, 
   const fixed = themeFixed || commonFixed;
   const selected = pool.find((item) => item.id === selectedId && item.theme === themeId && item.step === stepId
     && (routineId === "morning" ? !item.routineId || item.routineId === "morning" : item.routineId === routineId));
-  if (selected && (["tayo", "numberblocks"].includes(themeId) || !fixed)) {
+  if (selected && (["tayo", "numberblocks", "numberblocks610"].includes(themeId) || !fixed)) {
     return { url: createObjectURL(selected.blob), source: "pool", recordId: selected.id };
   }
   if (fixed) return { url: fixed, source: themeFixed ? "theme-fixed" : "common-fixed", recordId: null };

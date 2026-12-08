@@ -7,7 +7,7 @@ export const MEDIA_DB_NAME = "family_dashboard_media_v1";
 export const MEDIA_DB_VERSION = 1;
 export const MEDIA_STORE_NAME = "mediaPool";
 export const STEP_IDS = Object.freeze(["step1", "step2", "step3", "step4"]);
-export const SUPPORTED_THEMES = Object.freeze(["babyshark", "pororo", "tayo", "numberblocks"]);
+export const SUPPORTED_THEMES = Object.freeze(["babyshark", "pororo", "tayo", "numberblocks", "numberblocks610"]);
 export const MAX_ZIP_ENTRY_BYTES = 52_428_800; // 50 MB per animation file
 
 const IMAGE_MIME_BY_EXT = Object.freeze({
@@ -49,6 +49,22 @@ export function getImageMimeType(fileName) {
 }
 
 const POSTER_DIRECTORY = /(^|\/)posters?\//i;
+const NUMBERBLOCKS_WORD_RE = /넘버\s*블록스|(?:^|[\/_. -])number[ _-]?blocks(?=$|[\/_. -])/i;
+const EXPLICIT_610_RE = /(?:넘버\s*블록스|number[ _-]?blocks|nb)[ _-]*(?:6[ ~_-]*(?:to[ _-]*)?10|610)(?=$|[^0-9a-zA-Z])/i;
+const RANGE_610_RE = /(?:^|[\/_.\s-])(?:6[ ~_-]*(?:to[ _-]*)?10|610)(?=$|[\/_.\s-])/i;
+const EXPLICIT_15_RE = /(?:넘버\s*블록스|number[ _-]?blocks|nb)[ _-]*(?:1[ ~_-]*(?:to[ _-]*)?5|15)(?=$|[^0-9a-zA-Z])/i;
+const RANGE_15_RE = /(?:^|[\/_.\s-])(?:1[ ~_-]*(?:to[ _-]*)?5)(?=$|[\/_.\s-])/i;
+
+/**
+ * Match Numberblocks 1~5, 6~10, or generic Numberblocks segments in a relative media path.
+ */
+export function matchNumberblocksThemes(relPath) {
+  const hasWord = NUMBERBLOCKS_WORD_RE.test(relPath);
+  const is610 = EXPLICIT_610_RE.test(relPath) || (hasWord && RANGE_610_RE.test(relPath));
+  const is15 = EXPLICIT_15_RE.test(relPath) || (hasWord && RANGE_15_RE.test(relPath));
+  const isGeneric = hasWord && !is610 && !is15;
+  return { is610, is15, isGeneric };
+}
 
 /**
  * Classify a ZIP or batch-uploaded image path into { theme, step, relPath, displayName, mimeType }.
@@ -71,8 +87,16 @@ export function classifyMediaPath(entryPath, fallbackTheme = "pororo") {
     theme = "pororo";
   } else if (/타요|로기|라니|가니|(?:^|[/_.-])(?:tayo|rogi|lani|gani)(?=$|[/_.-])/i.test(relPath)) {
     theme = "tayo";
-  } else if (/넘버\s*블록스|(?:^|[/_.-])number[ _-]?blocks(?=$|[/_.-])/i.test(relPath)) {
-    theme = "numberblocks";
+  } else {
+    const nb = matchNumberblocksThemes(relPath);
+    if (nb.is610 && nb.is15) return null;
+    if (nb.is610) {
+      theme = "numberblocks610";
+    } else if (nb.is15) {
+      theme = "numberblocks";
+    } else if (nb.isGeneric) {
+      theme = theme === "numberblocks610" ? "numberblocks610" : "numberblocks";
+    }
   }
 
   let step = null;

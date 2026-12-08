@@ -18,7 +18,7 @@
   "properties": {
     "theme": {
       "type": "string",
-      "enum": ["babyshark", "pororo", "tayo", "numberblocks"],
+      "enum": ["babyshark", "pororo", "tayo", "numberblocks", "numberblocks610"],
       "description": "부모 설정 창에서만 전환 가능한 대시보드 테마"
     },
     "childName": {
@@ -93,11 +93,13 @@
         "mascot_pororo": { "type": ["string", "null"], "maxLength": 2000000 },
         "mascot_tayo": { "type": ["string", "null"], "maxLength": 2000000 },
         "mascot_numberblocks": { "type": ["string", "null"], "maxLength": 2000000 },
+        "mascot_numberblocks610": { "type": ["string", "null"], "maxLength": 2000000 },
         "stamp": { "type": ["string", "null"], "maxLength": 2000000 },
         "stamp_babyshark": { "type": ["string", "null"], "maxLength": 2000000 },
         "stamp_pororo": { "type": ["string", "null"], "maxLength": 2000000 },
         "stamp_tayo": { "type": ["string", "null"], "maxLength": 2000000 },
         "stamp_numberblocks": { "type": ["string", "null"], "maxLength": 2000000 },
+        "stamp_numberblocks610": { "type": ["string", "null"], "maxLength": 2000000 },
         "step1": { "type": ["string", "null"], "maxLength": 2000000 },
         "step2": { "type": ["string", "null"], "maxLength": 2000000 },
         "step3": { "type": ["string", "null"], "maxLength": 2000000 },

@@ -1,5 +1,5 @@
 const CACHE_PREFIX = `family-dashboard:${self.registration.scope}:`;
-const CACHE_VERSION = "v38";
+const CACHE_VERSION = "v39";
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 const SHELL_ASSETS = [
   "./",

@@ -326,6 +326,32 @@ const NUMBERBLOCKS_STAMP_SVG = `
   <text x="90" y="141" text-anchor="middle" font-size="19" font-weight="700" fill="#fff">숫자 도장!</text>
 </svg>`;
 
+const NUMBERBLOCKS610_TILES_SVG = `
+  <rect x="12" y="12" width="44" height="44" rx="9" fill="#622da8"/>
+  <rect x="64" y="12" width="44" height="44" rx="9" fill="#c2185b"/>
+  <rect x="12" y="64" width="44" height="44" rx="9" fill="#546e7a"/>
+  <rect x="64" y="64" width="44" height="44" rx="9" fill="#ffffff" stroke="#b92846" stroke-width="3"/>
+  <g font-family="sans-serif" font-size="28" font-weight="700" text-anchor="middle" fill="#fff">
+    <text x="34" y="44">6</text>
+    <text x="86" y="44">8</text>
+    <text x="34" y="96">9</text>
+    <text x="86" y="96" font-size="25" fill="#b92846">10</text>
+  </g>`;
+
+const NUMBERBLOCKS610_MASCOT_SVG = `
+<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  ${NUMBERBLOCKS610_TILES_SVG}
+</svg>`;
+
+const NUMBERBLOCKS610_STAMP_SVG = `
+<svg viewBox="0 0 180 180" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <circle cx="90" cy="90" r="82" fill="#f6f1ff" stroke="#622da8" stroke-width="7"/>
+  <circle cx="90" cy="90" r="71" fill="none" stroke="#7b3ec4" stroke-width="3.5" stroke-dasharray="7 6"/>
+  <g transform="translate(36, 16) scale(.9)">${NUMBERBLOCKS610_TILES_SVG}</g>
+  <rect x="21" y="118" width="138" height="34" rx="17" fill="#622da8" stroke="#fff" stroke-width="3"/>
+  <text x="90" y="141" text-anchor="middle" font-size="19" font-weight="700" fill="#fff">숫자 도장!</text>
+</svg>`;
+
 export const THEMES = {
   babyshark: {
     id: "babyshark",
@@ -357,11 +383,21 @@ export const THEMES = {
   },
   numberblocks: {
     id: "numberblocks",
-    name: "넘버블록스",
-    badge: "🔢 넘버블록스",
+    name: "넘버블록스 1~5",
+    badge: "🔢 넘버블록스 1~5",
     themeColor: "#a92342",
     mascotSvg: NUMBERBLOCKS_MASCOT_SVG,
     stampSvg: NUMBERBLOCKS_STAMP_SVG,
+    stampTitle: "숫자 도장!",
+    preferThemeMedia: true,
+  },
+  numberblocks610: {
+    id: "numberblocks610",
+    name: "넘버블록스 6~10",
+    badge: "🔢 넘버블록스 6~10",
+    themeColor: "#622da8",
+    mascotSvg: NUMBERBLOCKS610_MASCOT_SVG,
+    stampSvg: NUMBERBLOCKS610_STAMP_SVG,
     stampTitle: "숫자 도장!",
     preferThemeMedia: true,
   },

@@ -14,7 +14,7 @@ from app.server import default_dashboard_state
 API_DIR = Path(__file__).resolve().parents[1] / "contracts" / "api"
 MORNING = ("step1", "step2", "step3", "step4")
 AFTER = ("shoes_away", "outerwear_away", "bag_away", "wash_hands")
-THEMES = ("babyshark", "pororo", "tayo", "numberblocks")
+THEMES = ("babyshark", "pororo", "tayo", "numberblocks", "numberblocks610")
 IMAGE = "data:image/png;base64,AA=="
 AFTER_SETTINGS_FIELDS = ("theme", "childName", "soundEnabled", "ttsEnabled", "feedback", "customImages")
 AFTER_CUSTOM_IMAGE_KEYS = ("mascot", "stamp") + tuple(

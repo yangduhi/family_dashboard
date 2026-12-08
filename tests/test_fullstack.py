@@ -113,10 +113,10 @@ def test_schema_contract_alignment() -> None:
     assert set(busan_migrated["customImages"]) == {
         "mascot", "stamp", "step1", "step2", "step3", "step4",
         *(f"{slot}_{theme}" for slot in ("mascot", "stamp")
-          for theme in ("babyshark", "pororo", "tayo", "numberblocks")),
+          for theme in ("babyshark", "pororo", "tayo", "numberblocks", "numberblocks610")),
     }
     assert validator.is_valid(busan_migrated)
-    for theme in ("babyshark", "pororo", "tayo", "numberblocks"):
+    for theme in ("babyshark", "pororo", "tayo", "numberblocks", "numberblocks610"):
         themed = validate_dashboard_state({**base, "theme": theme})
         assert themed["theme"] == theme
         assert validator.is_valid(themed)
@@ -220,7 +220,7 @@ def test_web_ui_contracts_and_js_logic() -> None:
 
     # Relative PWA paths for subpath HTTPS hosting (GitHub Pages / Cloudflare Pages)
     release = re.search(r'^const CACHE_VERSION = "([^"]+)";$', sw_js, re.M)[1]
-    assert release == "v38"
+    assert release == "v39"
     assert 'href="./manifest.json"' in html
     assert f'href="./styles.css?release={release}"' in html
     assert f'src="./app.js?release={release}"' in html
@@ -354,6 +354,18 @@ for (const shark of ['아빠상어', '엄마상어', '할머니상어', '할아�
 assert.equal(classifyMediaPath('.DS_Store'), null);
 assert.equal(classifyMediaPath('__MACOSX/pororo/._bag_01.gif'), null);
 
+const nb610 = classifyMediaPath('넘버블록스 6~10/01_아침먹기/six.gif', 'babyshark');
+assert.equal(nb610.theme, 'numberblocks610');
+assert.equal(nb610.step, 'step1');
+const nb15 = classifyMediaPath('넘버블록스 1~5/02_세수양치/one.gif', 'numberblocks610');
+assert.equal(nb15.theme, 'numberblocks');
+assert.equal(nb15.step, 'step2');
+const nbGeneric610 = classifyMediaPath('numberblocks/03_dress/c.gif', 'numberblocks610');
+assert.equal(nbGeneric610.theme, 'numberblocks610');
+const nbGenericOther = classifyMediaPath('numberblocks/04_bag/d.gif', 'babyshark');
+assert.equal(nbGenericOther.theme, 'numberblocks');
+assert.equal(classifyMediaPath('numberblocks_1_5/numberblocks_6_10/01_breakfast.gif'), null);
+
 // 6. Random pool selection
 assert.equal(pickRandomFromPool([]), null);
 assert.deepEqual(pickRandomFromPool([{{ id: 'a' }}]), {{ id: 'a' }});
@@ -448,7 +460,7 @@ def test_fullstack_loopback_http_and_ui(tmp_path: Path) -> None:
             "ok": True,
             "items": 1,
             "app": "family_dashboard",
-            "themes": ["babyshark", "pororo", "tayo", "numberblocks"],
+            "themes": ["babyshark", "pororo", "tayo", "numberblocks", "numberblocks610"],
             "stateApiVersions": [1, 2],
             "legacyStateAvailable": False,
         }

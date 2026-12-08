@@ -1,10 +1,10 @@
-import * as assets from "./assets.js?release=v38";
-import { getRoutineSettings, seoulDateKey } from "./routine_state.js?release=v38";
-import { afterSchoolArt } from "./after_school_view.js?release=v38";
+import * as assets from "./assets.js?release=v39";
+import { getRoutineSettings, seoulDateKey } from "./routine_state.js?release=v39";
+import { afterSchoolArt } from "./after_school_view.js?release=v39";
 import {
   loadRoutineMedia, clearRoutineMedia, importRoutineMedia, routineStepIds,
   selectRoutineMedia, resolveRoutineStepMedia,
-} from "./routine_media.js?release=v38";
+} from "./routine_media.js?release=v39";
 
 const MODE_LABEL = { morning: "등원", after_school: "하원" };
 const AFTER_TITLES = ["신발 정리", "겉옷 정리", "가방 정리", "손 씻기"];
@@ -298,7 +298,9 @@ export function createRoutineSettings({
       if (target.routineId === "morning") fixedCard(step.id, `${assets.THEMES[target.themeId].badge} · ${step.title}`, fixed, resolved, true);
     }
     for (const key of ["mascot", ...Object.keys(assets.THEMES).map((theme) => `mascot_${theme}`), "stamp", ...Object.keys(assets.THEMES).map((theme) => `stamp_${theme}`)]) {
-      const [kind, theme] = key.split("_");
+      const sep = key.indexOf("_");
+      const kind = sep < 0 ? key : key.slice(0, sep);
+      const theme = sep < 0 ? "" : key.slice(sep + 1);
       const label = `${theme ? assets.THEMES[theme].badge : "공통"} ${kind === "mascot" ? "마스코트" : "도장"}`;
       fixedCard(key, label, settings.customImages?.[key], null, false);
     }
@@ -546,7 +548,7 @@ export function createRoutineSettings({
       const counts = steps.map((stepId) => pool[stepId]?.length || 0);
       const total = counts.reduce((sum, count) => sum + count, 0);
       const candidates = steps.filter((stepId, index) => counts[index] >= 2);
-      const visible = candidates.filter((stepId) => ["tayo", "numberblocks"].includes(target.themeId) || !fixed(stepId));
+      const visible = candidates.filter((stepId) => Boolean(assets.THEMES[target.themeId]?.preferThemeMedia) || !fixed(stepId));
       await updateSelection(target, true);
       await onMediaChange(target, { reason: "reroll" });
       if (isVisible(target)) {

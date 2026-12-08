@@ -39,8 +39,8 @@ def routine_page():
 
 def test_scoped_media_storage_and_legacy_deletion(routine_page):
     result = routine_page.evaluate("""async () => {
-      const m = await import('./routine_media.js?release=v38');
-      const old = await import('./media_store.js?release=v38');
+      const m = await import('./routine_media.js?release=v39');
+      const old = await import('./media_store.js?release=v39');
       const scope = {routineId:'after_school', themeId:'tayo', stepId:'bag_away'};
       const item = {relPath:'same.gif', blob:new Blob(['synthetic'],{type:'image/gif'})};
       await m.putRoutineMedia({...scope, items:[item]});
@@ -63,7 +63,7 @@ def test_scoped_media_storage_and_legacy_deletion(routine_page):
 
 def test_strict_media_scopes_and_zip_classification(routine_page):
     result = routine_page.evaluate("""async () => {
-      const m = await import('./routine_media.js?release=v38');
+      const m = await import('./routine_media.js?release=v39');
       const scope = {routineId:'after_school',themeId:'tayo',stepId:'bag_away'};
       const invalid = [];
       for (const bad of [{routineId:'night'}, {themeId:'other'}, {stepId:'step4'}]) {
@@ -81,6 +81,14 @@ def test_strict_media_scopes_and_zip_classification(routine_page):
       return {invalid,
         one:m.classifyRoutineMediaPath('pororo/bag_away.gif',scope),
         korean:m.classifyRoutineMediaPath('타요/신발.gif',{...scope,themeId:'pororo'}),
+        nb610_id:m.classifyRoutineMediaPath('numberblocks610/shoes_away.gif',scope),
+        nb610_ko:m.classifyRoutineMediaPath('넘버블록스 6~10/신발.gif',scope),
+        nb610_us:m.classifyRoutineMediaPath('numberblocks_6_10/bag_away.gif',scope),
+        nb15_ko:m.classifyRoutineMediaPath('넘버블록스 1~5/신발.gif',{...scope,themeId:'numberblocks610'}),
+        nb_generic_610:m.classifyRoutineMediaPath('numberblocks/bag_away.gif',{...scope,themeId:'numberblocks610'}),
+        nb_generic_other:m.classifyRoutineMediaPath('numberblocks/bag_away.gif',{...scope,themeId:'pororo'}),
+        nb_conflict:m.classifyRoutineMediaPath('numberblocks_1_5/numberblocks_6_10/bag_away.gif',scope),
+        nb_tayo_conflict:m.classifyRoutineMediaPath('tayo/numberblocks610/bag_away.gif',scope),
         ambiguous:m.classifyRoutineMediaPath('bag_away/wash_hands.gif',scope),
         twoThemes:m.classifyRoutineMediaPath('tayo/pororo/bag_away.gif',scope),
         unknown:m.classifyRoutineMediaPath('unknown.gif',scope)};
@@ -90,13 +98,24 @@ def test_strict_media_scopes_and_zip_classification(routine_page):
     assert result["one"]["step"] == "bag_away"
     assert result['korean']['theme'] == 'tayo'
     assert result['korean']['step'] == 'shoes_away'
+    assert result["nb610_id"]["theme"] == "numberblocks610"
+    assert result["nb610_id"]["step"] == "shoes_away"
+    assert result["nb610_ko"]["theme"] == "numberblocks610"
+    assert result["nb610_ko"]["step"] == "shoes_away"
+    assert result["nb610_us"]["theme"] == "numberblocks610"
+    assert result["nb610_us"]["step"] == "bag_away"
+    assert result["nb15_ko"]["theme"] == "numberblocks"
+    assert result["nb15_ko"]["step"] == "shoes_away"
+    assert result["nb_generic_610"]["theme"] == "numberblocks610"
+    assert result["nb_generic_other"]["theme"] == "numberblocks"
+    assert result["nb_conflict"] is result["nb_tayo_conflict"] is None
     assert result["ambiguous"] is result["twoThemes"] is result["unknown"] is None
 
 
 def test_all_theme_slots_sources_reroll_and_deleted_selection_fallback(routine_page):
     result = routine_page.evaluate("""async () => {
-      const m = await import('./routine_media.js?release=v38');
-      const themes = ['babyshark','pororo','tayo','numberblocks'];
+      const m = await import('./routine_media.js?release=v39');
+      const themes = ['babyshark','pororo','tayo','numberblocks','numberblocks610'];
       const document = {preferences:{customImages:{}}, afterSchoolImages:{}, afterSchoolImagesByTheme:{}};
       const results = [];
       for (const themeId of themes) {
@@ -124,9 +143,9 @@ def test_all_theme_slots_sources_reroll_and_deleted_selection_fallback(routine_p
       }
       return results;
     }""")
-    assert len(result) == 16
+    assert len(result) == 20
     for slot in result:
-        pool_first = slot["themeId"] in ("tayo", "numberblocks")
+        pool_first = slot["themeId"] in ("tayo", "numberblocks", "numberblocks610")
         assert slot["first"] == ("pool" if pool_first else "theme-fixed")
         assert slot["common"] == ("pool" if pool_first else "common-fixed")
         assert slot["missing"] == "common-fixed"
@@ -142,7 +161,7 @@ def test_zip_import_reports_unclassified_and_keeps_other_modes(routine_page):
         zipped.writestr('bag_away/wash_hands.gif', b'ambiguous')
         zipped.writestr('unknown.gif', b'unknown')
     result = routine_page.evaluate("""async bytes => {
-      const m = await import('./routine_media.js?release=v38');
+      const m = await import('./routine_media.js?release=v39');
       const result = await m.importRoutineMedia({routineId:'after_school',themeId:'babyshark',
         files:[new File([new Uint8Array(bytes)],'synthetic.zip',{type:'application/zip'})]});
       const tayo=await m.loadRoutineMedia({routineId:'after_school',themeId:'tayo'});
@@ -151,4 +170,4 @@ def test_zip_import_reports_unclassified_and_keeps_other_modes(routine_page):
       return {...result, tayo:tayo.shoes_away.length, pororo:pororo.bag_away.length, morning:morning.step1.length};
     }""", list(archive.getvalue()))
     assert result == {'saved': 2, 'unclassified': 2, 'tayo': 1, 'pororo': 1, 'morning': 0,
-                      'byTheme': {'babyshark':0,'pororo':1,'tayo':1,'numberblocks':0}}
+                      'byTheme': {'babyshark':0,'pororo':1,'tayo':1,'numberblocks':0,'numberblocks610':0}}
