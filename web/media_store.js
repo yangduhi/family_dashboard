@@ -7,7 +7,7 @@ export const MEDIA_DB_NAME = "family_dashboard_media_v1";
 export const MEDIA_DB_VERSION = 1;
 export const MEDIA_STORE_NAME = "mediaPool";
 export const STEP_IDS = Object.freeze(["step1", "step2", "step3", "step4"]);
-export const SUPPORTED_THEMES = Object.freeze(["babyshark", "pororo", "tayo", "numberblocks", "numberblocks610"]);
+export const SUPPORTED_THEMES = Object.freeze(["babyshark", "pororo", "tayo", "numberblocks", "numberblocks610", "carbot"]);
 export const MAX_ZIP_ENTRY_BYTES = 52_428_800; // 50 MB per animation file
 
 const IMAGE_MIME_BY_EXT = Object.freeze({
@@ -49,6 +49,7 @@ export function getImageMimeType(fileName) {
 }
 
 const POSTER_DIRECTORY = /(^|\/)posters?\//i;
+export const CARBOT_THEME_RE = /헬로\s*카봇|카봇|(?:^|[\/_. -])(?:hello[ _-]?)?carbot(?=$|[\/_.0-9 -])/i;
 const NUMBERBLOCKS_WORD_RE = /넘버\s*블록스|(?:^|[\/_. -])number[ _-]?blocks(?=$|[\/_. -])/i;
 const EXPLICIT_610_RE = /(?:넘버\s*블록스|number[ _-]?blocks|nb)[ _-]*(?:6[ ~_-]*(?:to[ _-]*)?10|610)(?=$|[^0-9a-zA-Z])/i;
 const RANGE_610_RE = /(?:^|[\/_.\s-])(?:6[ ~_-]*(?:to[ _-]*)?10|610)(?=$|[\/_.\s-])/i;
@@ -87,6 +88,8 @@ export function classifyMediaPath(entryPath, fallbackTheme = "pororo") {
     theme = "pororo";
   } else if (/타요|로기|라니|가니|(?:^|[/_.-])(?:tayo|rogi|lani|gani)(?=$|[/_.-])/i.test(relPath)) {
     theme = "tayo";
+  } else if (CARBOT_THEME_RE.test(relPath)) {
+    theme = "carbot";
   } else {
     const nb = matchNumberblocksThemes(relPath);
     if (nb.is610 && nb.is15) return null;

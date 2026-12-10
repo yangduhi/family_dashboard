@@ -1,6 +1,6 @@
 @font-face {
   font-family: "Pretendard Offline";
-  src: url("./fonts/PretendardVariable.woff2?release=v40") format("woff2");
+  src: url("./fonts/PretendardVariable.woff2?release=v41") format("woff2");
   font-weight: 45 920;
   font-style: normal;
   font-display: swap;
@@ -156,6 +156,34 @@
   --tip-bg: #e5d6ff;
   --tip-ink: #47207c;
   --done-tint: #ece1ff;
+}
+
+[data-theme="carbot"] {
+  --bg-page: linear-gradient(180deg, #ffe9df 0%, #f4f7fb 54%, #fbfdff 100%);
+  --header-bg: linear-gradient(135deg, #ffd6c4 0%, #ffe6db 58%, #e4effa 100%);
+  --header-border: #c83e14;
+  --ink-muted: #4b3832;
+  --ink-subtle: #59443e;
+  --card-bg: #fff8f5;
+  --card-border: #e5b49f;
+  --card-active-bg: linear-gradient(180deg, #fff8f5 0%, #ffe5d9 100%);
+  --weather-bg: #fceae2;
+  --weather-card-bg: #fff9f6;
+  --weather-muted-bg: #f5dfd5;
+  --clock-mascot-outline: #7c240c;
+  --clock-surface: #ffd8c7;
+  --accent-primary: #c83e14;
+  --accent-secondary: #1b6ca8;
+  --step-active-ink: #ffffff;
+  --accent-cta: linear-gradient(180deg, #e04d1f 0%, #c83e14 100%);
+  --accent-cta-border: #972b0c;
+  --accent-cta-ink: #ffffff;
+  --active-border: #c83e14;
+  --active-glow: 0 0 0 4px rgb(224 77 31 / 23%), 0 12px 24px rgb(200 62 20 / 16%);
+  --progress-fill: linear-gradient(90deg, #c83e14 0%, #f08a18 55%, #1b6ca8 100%);
+  --tip-bg: #ffe2d4;
+  --tip-ink: #8a270b;
+  --done-tint: #fde7dc;
 }
 
 *,
@@ -1203,7 +1231,7 @@ html[data-theme="pororo"] .stamp-generated {
   background: #e3f2fd;
 }
 
-html:is([data-theme="tayo"], [data-theme="numberblocks"], [data-theme="numberblocks610"]) .stamp-generated {
+html:is([data-theme="tayo"], [data-theme="numberblocks"], [data-theme="numberblocks610"], [data-theme="carbot"]) .stamp-generated {
   background: var(--card-bg);
 }
 
@@ -1216,7 +1244,7 @@ html:is([data-theme="tayo"], [data-theme="numberblocks"], [data-theme="numberblo
   pointer-events: none;
 }
 
-html:is([data-theme="tayo"], [data-theme="numberblocks"], [data-theme="numberblocks610"]) .stamp-generated::before {
+html:is([data-theme="tayo"], [data-theme="numberblocks"], [data-theme="numberblocks610"], [data-theme="carbot"]) .stamp-generated::before {
   border-color: var(--accent-secondary);
 }
 
@@ -1936,17 +1964,17 @@ dialog:is(.parent-dialog, .supplies-dialog)::backdrop {
 
 .theme-picker {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100px, 100%), 1fr));
+  gap: 6px;
 }
 
 .theme-option-btn {
   border: 2.5px solid #cbd5e1;
   background: #ffffff;
   border-radius: 14px;
-  padding: 10px 8px;
+  padding: 9px 6px;
   font-family: inherit;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 700;
   line-height: 1.25;
   text-align: center;
@@ -1955,7 +1983,7 @@ dialog:is(.parent-dialog, .supplies-dialog)::backdrop {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 .theme-option-btn.is-selected {
@@ -1964,7 +1992,7 @@ dialog:is(.parent-dialog, .supplies-dialog)::backdrop {
   color: #006064;
 }
 
-html:is([data-theme="babyshark"], [data-theme="tayo"], [data-theme="numberblocks"], [data-theme="numberblocks610"])
+html:is([data-theme="babyshark"], [data-theme="tayo"], [data-theme="numberblocks"], [data-theme="numberblocks610"], [data-theme="carbot"])
   :is(.theme-option-btn.is-selected, .media-pool-theme-label, .media-pool-count) {
   background: var(--tip-bg);
   color: var(--tip-ink);

@@ -113,10 +113,10 @@ def test_schema_contract_alignment() -> None:
     assert set(busan_migrated["customImages"]) == {
         "mascot", "stamp", "step1", "step2", "step3", "step4",
         *(f"{slot}_{theme}" for slot in ("mascot", "stamp")
-          for theme in ("babyshark", "pororo", "tayo", "numberblocks", "numberblocks610")),
+          for theme in ("babyshark", "pororo", "tayo", "numberblocks", "numberblocks610", "carbot")),
     }
     assert validator.is_valid(busan_migrated)
-    for theme in ("babyshark", "pororo", "tayo", "numberblocks", "numberblocks610"):
+    for theme in ("babyshark", "pororo", "tayo", "numberblocks", "numberblocks610", "carbot"):
         themed = validate_dashboard_state({**base, "theme": theme})
         assert themed["theme"] == theme
         assert validator.is_valid(themed)
@@ -220,7 +220,7 @@ def test_web_ui_contracts_and_js_logic() -> None:
 
     # Relative PWA paths for subpath HTTPS hosting (GitHub Pages / Cloudflare Pages)
     release = re.search(r'^const CACHE_VERSION = "([^"]+)";$', sw_js, re.M)[1]
-    assert release == "v40"
+    assert release == "v41"
     assert 'href="./manifest.json"' in html
     assert f'href="./styles.css?release={release}"' in html
     assert f'src="./app.js?release={release}"' in html
@@ -365,6 +365,14 @@ assert.equal(nbGeneric610.theme, 'numberblocks610');
 const nbGenericOther = classifyMediaPath('numberblocks/04_bag/d.gif', 'babyshark');
 assert.equal(nbGenericOther.theme, 'numberblocks');
 assert.equal(classifyMediaPath('numberblocks_1_5/numberblocks_6_10/01_breakfast.gif'), null);
+const carbotMorning = classifyMediaPath('카봇/01_아침먹기/ace.png', 'babyshark');
+assert.equal(carbotMorning.theme, 'carbot');
+assert.equal(carbotMorning.step, 'step1');
+assert.equal(carbotMorning.mimeType, 'image/png');
+const carbotGif = classifyMediaPath('hello_carbot/04_pack_bag/pentastorm.gif', 'pororo');
+assert.equal(carbotGif.theme, 'carbot');
+assert.equal(carbotGif.step, 'step4');
+assert.equal(carbotGif.mimeType, 'image/gif');
 
 // 6. Random pool selection
 assert.equal(pickRandomFromPool([]), null);
@@ -460,7 +468,7 @@ def test_fullstack_loopback_http_and_ui(tmp_path: Path) -> None:
             "ok": True,
             "items": 1,
             "app": "family_dashboard",
-            "themes": ["babyshark", "pororo", "tayo", "numberblocks", "numberblocks610"],
+            "themes": ["babyshark", "pororo", "tayo", "numberblocks", "numberblocks610", "carbot"],
             "stateApiVersions": [1, 2],
             "legacyStateAvailable": False,
         }

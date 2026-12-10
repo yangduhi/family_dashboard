@@ -16,7 +16,7 @@ from urllib.parse import unquote, urlparse
 
 from .state_v2 import MAX_BODY_BYTES, StateV2Error, StateV2Store
 
-SUPPORTED_THEMES = ("babyshark", "pororo", "tayo", "numberblocks", "numberblocks610")
+SUPPORTED_THEMES = ("babyshark", "pororo", "tayo", "numberblocks", "numberblocks610", "carbot")
 TIME_RE = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
 DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 CUSTOM_IMAGE_KEYS = (
@@ -26,12 +26,14 @@ CUSTOM_IMAGE_KEYS = (
     "mascot_tayo",
     "mascot_numberblocks",
     "mascot_numberblocks610",
+    "mascot_carbot",
     "stamp",
     "stamp_babyshark",
     "stamp_pororo",
     "stamp_tayo",
     "stamp_numberblocks",
     "stamp_numberblocks610",
+    "stamp_carbot",
     "step1",
     "step2",
     "step3",

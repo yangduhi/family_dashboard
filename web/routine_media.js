@@ -3,8 +3,8 @@ import {
   SUPPORTED_THEMES, STEP_IDS, buildMediaRecordId, classifyMediaPath,
   clearMediaBySlot, clearMediaByTheme, getImageMimeType, loadMediaPoolByTheme,
   normalizeRelPath, extractDisplayName, parseZipEntries, pickRandomFromPool, putMediaItems,
-  MAX_ZIP_ENTRY_BYTES, matchNumberblocksThemes,
-} from "./media_store.js?release=v40";
+  MAX_ZIP_ENTRY_BYTES, matchNumberblocksThemes, CARBOT_THEME_RE,
+} from "./media_store.js?release=v41";
 
 export const ROUTINE_MEDIA_DB_NAME = "family_dashboard_media_v2";
 export const ROUTINE_MEDIA_STORE = "mediaPool";
@@ -52,8 +52,9 @@ export function classifyRoutineMediaPath(path, { routineId, themeId }) {
     babyshark: /아기상어|(?:아빠|엄마|할머니|할아버지)상어|shark/i,
     pororo: /뽀로로|pororo|crong|eddy|loopy|petty/i,
     tayo: /타요|로기|라니|가니|(?:^|[\/_. -])(?:tayo|rogi|lani|gani)(?=$|[\/_. -])/i,
+    carbot: CARBOT_THEME_RE,
   };
-  const themes = ["babyshark", "pororo", "tayo"].filter((theme) => themeNames[theme].test(relPath));
+  const themes = ["babyshark", "pororo", "tayo", "carbot"].filter((theme) => themeNames[theme].test(relPath));
   const nb = matchNumberblocksThemes(relPath);
   if (nb.is610) themes.push("numberblocks610");
   if (nb.is15) themes.push("numberblocks");
@@ -161,7 +162,7 @@ export function resolveRoutineStepMedia({ document, routineId, themeId, stepId, 
   const fixed = themeFixed || commonFixed;
   const selected = pool.find((item) => item.id === selectedId && item.theme === themeId && item.step === stepId
     && (routineId === "morning" ? !item.routineId || item.routineId === "morning" : item.routineId === routineId));
-  if (selected && (["tayo", "numberblocks", "numberblocks610"].includes(themeId) || !fixed)) {
+  if (selected && (["tayo", "numberblocks", "numberblocks610", "carbot"].includes(themeId) || !fixed)) {
     return { url: createObjectURL(selected.blob), source: "pool", recordId: selected.id };
   }
   if (fixed) return { url: fixed, source: themeFixed ? "theme-fixed" : "common-fixed", recordId: null };

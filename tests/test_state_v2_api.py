@@ -21,7 +21,7 @@ from app.server import build_parser, default_dashboard_state, default_state_v2_f
 
 ROOT = Path(__file__).resolve().parents[1]
 AFTER = ("shoes_away", "outerwear_away", "bag_away", "wash_hands")
-THEMES = ("babyshark", "pororo", "tayo", "numberblocks", "numberblocks610")
+THEMES = ("babyshark", "pororo", "tayo", "numberblocks", "numberblocks610", "carbot")
 IMAGE = "data:image/png;base64,AA=="
 OPENER = build_opener(ProxyHandler({}))
 
@@ -240,7 +240,7 @@ def test_python_javascript_image_and_state_validation_agree(document):
         cases.append(state)
     expected = [state_v2.STATE_VALIDATOR.is_valid(case) for case in cases]
     script = """
-import {validateStateV2} from './web/routine_state.js?release=v40';
+import {validateStateV2} from './web/routine_state.js?release=v41';
 const cases = CASES;
 console.log(JSON.stringify(cases.map(value => {
   try {validateStateV2(value); return true;} catch {return false;}
@@ -252,8 +252,8 @@ console.log(JSON.stringify(cases.map(value => {
 def test_mirror_boot_restore_queue_failure_and_pause_contract(document):
     script = r"""
 import assert from 'node:assert/strict';
-import {createLocalStateSync} from './web/local_state_sync.js?release=v40';
-import {validateStateV2} from './web/routine_state.js?release=v40';
+import {createLocalStateSync} from './web/local_state_sync.js?release=v41';
+import {validateStateV2} from './web/routine_state.js?release=v41';
 const original = DOCUMENT;
 const copy = value => structuredClone(value);
 const response = (value, status=200) => ({ok: status === 200, status, json: async()=>copy(value)});
@@ -423,8 +423,8 @@ def test_browser_conflict_survives_reload_and_explicit_sync(tmp_path, document):
         page.on("request", lambda request: posts.append(request.url)
                 if request.method == "POST" and "/api/v2/state" in request.url else None)
         setup = """async (document) => {
-          const {createLocalStateSync}=await import('/local_state_sync.js?release=v40');
-          const {validateStateV2}=await import('/routine_state.js?release=v40');
+          const {createLocalStateSync}=await import('/local_state_sync.js?release=v41');
+          const {validateStateV2}=await import('/routine_state.js?release=v41');
           if(!localStorage.getItem('t06-document')) localStorage.setItem('t06-document',JSON.stringify(document));
           window.mirror=createLocalStateSync({validateDocument:validateStateV2,storage:{
             readDocument:async()=>JSON.parse(localStorage.getItem('t06-document')),
@@ -466,9 +466,9 @@ def test_real_store_restore_ownership_and_concurrent_commit(tmp_path, document, 
         try:
             page.goto(base + "/t06-preview")
             result = page.evaluate("""async (race) => {
-              const {createLocalStateSync}=await import('/local_state_sync.js?release=v40');
-              const {validateStateV2}=await import('/routine_state.js?release=v40');
-              const store=await import('/routine_store.js?release=v40');
+              const {createLocalStateSync}=await import('/local_state_sync.js?release=v41');
+              const {validateStateV2}=await import('/routine_state.js?release=v41');
+              const store=await import('/routine_store.js?release=v41');
               const boot=await store.bootstrapDashboard(new Date('2028-02-29T08:00:00+09:00'));
               let release,received;
               const gate=new Promise(resolve=>release=resolve);

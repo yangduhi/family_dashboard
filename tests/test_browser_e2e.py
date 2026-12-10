@@ -210,7 +210,7 @@ def test_clock_expansion_gestures_focus_art_and_layout(tmp_path: Path) -> None:
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
-            for theme in ("babyshark", "pororo", "tayo", "numberblocks", "numberblocks610"):
+            for theme in ("babyshark", "pororo", "tayo", "numberblocks", "numberblocks610", "carbot"):
                 page = browser.new_page(viewport={"width": 1280, "height": 800}, has_touch=True, timezone_id="Asia/Seoul")
                 page.route("https://**/*", lambda route: route.abort())
                 page.route("**/api/v2/state", lambda route: route.fulfill(status=404))
@@ -282,6 +282,7 @@ def test_clock_expansion_gestures_focus_art_and_layout(tmp_path: Path) -> None:
                         "babyshark": "rgb(254, 215, 25)", "pororo": "rgb(0, 126, 198)",
                         "tayo": "rgb(128, 172, 250)", "numberblocks": "rgb(255, 189, 173)",
                         "numberblocks610": "rgb(214, 195, 255)",
+                        "carbot": "rgb(255, 216, 199)",
                     }[theme]
                     expect(dialog).to_have_css("background-color", background)
                     assert "drop-shadow" in art.evaluate("el => getComputedStyle(el).filter")
@@ -814,6 +815,13 @@ def test_browser_theme_mascots_and_generated_stamp(tmp_path: Path) -> None:
             (
                 "numberblocks610/01_아침먹기/a.gif", "넘버블록스 6~10/02_세수양치/b.gif",
                 "Number-Blocks-6-10/03_dress/c.gif", "numberblocks_6_10/04_bag/d.gif",
+            ),
+        ),
+        (
+            "carbot", "카봇", "#c83e14", "출동 도장!",
+            (
+                "carbot/01_아침먹기/a.gif", "헬로카봇/02_세수양치/b.gif",
+                "카봇/03_dress/c.gif", "hello_carbot/04_bag/d.gif",
             ),
         ),
     ],

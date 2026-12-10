@@ -39,8 +39,8 @@ def routine_page():
 
 def test_scoped_media_storage_and_legacy_deletion(routine_page):
     result = routine_page.evaluate("""async () => {
-      const m = await import('./routine_media.js?release=v40');
-      const old = await import('./media_store.js?release=v40');
+      const m = await import('./routine_media.js?release=v41');
+      const old = await import('./media_store.js?release=v41');
       const scope = {routineId:'after_school', themeId:'tayo', stepId:'bag_away'};
       const item = {relPath:'same.gif', blob:new Blob(['synthetic'],{type:'image/gif'})};
       await m.putRoutineMedia({...scope, items:[item]});
@@ -63,7 +63,7 @@ def test_scoped_media_storage_and_legacy_deletion(routine_page):
 
 def test_strict_media_scopes_and_zip_classification(routine_page):
     result = routine_page.evaluate("""async () => {
-      const m = await import('./routine_media.js?release=v40');
+      const m = await import('./routine_media.js?release=v41');
       const scope = {routineId:'after_school',themeId:'tayo',stepId:'bag_away'};
       const invalid = [];
       for (const bad of [{routineId:'night'}, {themeId:'other'}, {stepId:'step4'}]) {
@@ -89,6 +89,10 @@ def test_strict_media_scopes_and_zip_classification(routine_page):
         nb_generic_other:m.classifyRoutineMediaPath('numberblocks/bag_away.gif',{...scope,themeId:'pororo'}),
         nb_conflict:m.classifyRoutineMediaPath('numberblocks_1_5/numberblocks_6_10/bag_away.gif',scope),
         nb_tayo_conflict:m.classifyRoutineMediaPath('tayo/numberblocks610/bag_away.gif',scope),
+        carbot_id:m.classifyRoutineMediaPath('carbot/shoes_away.gif',scope),
+        carbot_ko:m.classifyRoutineMediaPath('헬로카봇/신발.png',scope),
+        carbot_short_ko:m.classifyRoutineMediaPath('카봇/가방.gif',scope),
+        carbot_conflict:m.classifyRoutineMediaPath('carbot/tayo/bag_away.gif',scope),
         ambiguous:m.classifyRoutineMediaPath('bag_away/wash_hands.gif',scope),
         twoThemes:m.classifyRoutineMediaPath('tayo/pororo/bag_away.gif',scope),
         unknown:m.classifyRoutineMediaPath('unknown.gif',scope)};
@@ -109,13 +113,20 @@ def test_strict_media_scopes_and_zip_classification(routine_page):
     assert result["nb_generic_610"]["theme"] == "numberblocks610"
     assert result["nb_generic_other"]["theme"] == "numberblocks"
     assert result["nb_conflict"] is result["nb_tayo_conflict"] is None
+    assert result["carbot_id"]["theme"] == "carbot"
+    assert result["carbot_id"]["step"] == "shoes_away"
+    assert result["carbot_ko"]["theme"] == "carbot"
+    assert result["carbot_ko"]["step"] == "shoes_away"
+    assert result["carbot_short_ko"]["theme"] == "carbot"
+    assert result["carbot_short_ko"]["step"] == "bag_away"
+    assert result["carbot_conflict"] is None
     assert result["ambiguous"] is result["twoThemes"] is result["unknown"] is None
 
 
 def test_all_theme_slots_sources_reroll_and_deleted_selection_fallback(routine_page):
     result = routine_page.evaluate("""async () => {
-      const m = await import('./routine_media.js?release=v40');
-      const themes = ['babyshark','pororo','tayo','numberblocks','numberblocks610'];
+      const m = await import('./routine_media.js?release=v41');
+      const themes = ['babyshark','pororo','tayo','numberblocks','numberblocks610','carbot'];
       const document = {preferences:{customImages:{}}, afterSchoolImages:{}, afterSchoolImagesByTheme:{}};
       const results = [];
       for (const themeId of themes) {
@@ -143,9 +154,9 @@ def test_all_theme_slots_sources_reroll_and_deleted_selection_fallback(routine_p
       }
       return results;
     }""")
-    assert len(result) == 20
+    assert len(result) == 24
     for slot in result:
-        pool_first = slot["themeId"] in ("tayo", "numberblocks", "numberblocks610")
+        pool_first = slot["themeId"] in ("tayo", "numberblocks", "numberblocks610", "carbot")
         assert slot["first"] == ("pool" if pool_first else "theme-fixed")
         assert slot["common"] == ("pool" if pool_first else "common-fixed")
         assert slot["missing"] == "common-fixed"
@@ -161,7 +172,7 @@ def test_zip_import_reports_unclassified_and_keeps_other_modes(routine_page):
         zipped.writestr('bag_away/wash_hands.gif', b'ambiguous')
         zipped.writestr('unknown.gif', b'unknown')
     result = routine_page.evaluate("""async bytes => {
-      const m = await import('./routine_media.js?release=v40');
+      const m = await import('./routine_media.js?release=v41');
       const result = await m.importRoutineMedia({routineId:'after_school',themeId:'babyshark',
         files:[new File([new Uint8Array(bytes)],'synthetic.zip',{type:'application/zip'})]});
       const tayo=await m.loadRoutineMedia({routineId:'after_school',themeId:'tayo'});
@@ -170,7 +181,7 @@ def test_zip_import_reports_unclassified_and_keeps_other_modes(routine_page):
       return {...result, tayo:tayo.shoes_away.length, pororo:pororo.bag_away.length, morning:morning.step1.length};
     }""", list(archive.getvalue()))
     assert result == {'saved': 2, 'unclassified': 2, 'tayo': 1, 'pororo': 1, 'morning': 0,
-                      'byTheme': {'babyshark':0,'pororo':1,'tayo':1,'numberblocks':0,'numberblocks610':0}}
+                      'byTheme': {'babyshark':0,'pororo':1,'tayo':1,'numberblocks':0,'numberblocks610':0,'carbot':0}}
 
 
 def test_streaming_zip_import_skips_unclassified_and_flushes_in_batches(routine_page):
@@ -186,7 +197,7 @@ def test_streaming_zip_import_skips_unclassified_and_flushes_in_batches(routine_
     # Corrupt the unclassified poster payload so reading it would fail CRC-32 if pre-filter failed.
     raw_zip = bytearray(archive.getvalue().replace(b'GOODDATA123', b'CORRUPTDATA'))
     result = routine_page.evaluate("""async bytes => {
-      const m = await import('./routine_media.js?release=v40');
+      const m = await import('./routine_media.js?release=v41');
       const progress = [];
       const result = await m.importRoutineMedia({
         routineId: 'after_school',
@@ -205,7 +216,7 @@ def test_streaming_zip_import_skips_unclassified_and_flushes_in_batches(routine_
     assert result['result'] == {
         'saved': 5,
         'unclassified': 2,
-        'byTheme': {'babyshark': 0, 'pororo': 0, 'tayo': 0, 'numberblocks': 0, 'numberblocks610': 5},
+        'byTheme': {'babyshark': 0, 'pororo': 0, 'tayo': 0, 'numberblocks': 0, 'numberblocks610': 5, 'carbot': 0},
     }
     assert result['progress'] == [2, 4, 5]
     assert sorted(result['texts']['shoes_away']) == [['s1.gif', 'GIF89a-1'], ['s5.gif', 'GIF89a-5']]

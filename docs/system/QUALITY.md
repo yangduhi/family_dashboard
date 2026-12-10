@@ -29,11 +29,11 @@ R6도 등록된 `fullstack_smoke`에 포함합니다. FEAT-004는 `tests/**`와 
 | --- | --- |
 | [test_routine_state.py](../../tests/test_routine_state.py) | 순수 상태·KST 키·완료 순서·스키마 정합 |
 | [test_routine_persistence.py](../../tests/test_routine_persistence.py) | v1 원본 보존·이전 중단·CAS·첫 설정 분리·초기 복원 소유권 |
-| [test_after_school_media.py](../../tests/test_after_school_media.py), [test_routine_editor.py](../../tests/test_routine_editor.py) | DB·삭제 격리·20슬롯·늦은 입력·단일 탭 패널·명시적 모드 열기 |
+| [test_after_school_media.py](../../tests/test_after_school_media.py), [test_routine_editor.py](../../tests/test_routine_editor.py) | DB·삭제 격리·24슬롯·늦은 입력·단일 탭 패널·명시적 모드 열기 |
 | [test_routine_feedback.py](../../tests/test_routine_feedback.py) | 3/4개 음원·커밋 뒤 효과·합성 셸 geometry·A28 숨김 속성 복원 |
 | [test_after_school_weather.py](../../tests/test_after_school_weather.py) | 내일 날짜·누락·0°C·3시간 캐시·서울 자정 경합 |
 | [test_after_school_design_contract.py](../../tests/test_after_school_design_contract.py), [test_state_v2_api.py](../../tests/test_state_v2_api.py) | v2 스키마·v1 공존·사본 revision·재시작·409 중지·쓰기 실패 |
-| [test_after_school_browser.py](../../tests/test_after_school_browser.py) | 실제 제품 셸의 5테마×2방향, 완료·생략·복구·홀드 취소·새로고침·등원 복귀 |
+| [test_after_school_browser.py](../../tests/test_after_school_browser.py) | 실제 제품 셸의 6테마×2방향, 완료·생략·복구·홀드 취소·새로고침·등원 복귀 |
 | [test_after_school_offline.py](../../tests/test_after_school_offline.py) | T07/A22·A23의 새 모듈·음원 실패 및 재시도·프로세스 종료 후 같은 프로필의 두 모드 오프라인 실행 |
 | [test_source_integration.py](../../tests/test_source_integration.py), [test_supplies_browser.py](../../tests/test_supplies_browser.py) | release import 그래프·Pages 묶음 치환·기존 셸 갱신·API 비캐시 회귀 |
 

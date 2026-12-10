@@ -12,8 +12,8 @@ from test_after_school_media import routine_page  # noqa: F401 - shared isolated
 
 def setup_editor(page, *, child_mode="morning", day="2026-12-01"):
     page.evaluate("""async ({childMode,day}) => {
-      const state = await import('./routine_state.js?release=v40');
-      const settings = await import('./routine_settings.js?release=v40');
+      const state = await import('./routine_state.js?release=v41');
+      const settings = await import('./routine_settings.js?release=v41');
       window.doc = state.migrateLegacyV1(null,null,null,'2026-12-02');
       window.doc.days[day] ??= state.createDay();
       window.childContext = {routineId:childMode,dateKey:day};
@@ -85,7 +85,7 @@ def test_record_actions_mode_date_skip_reset_undo_and_feedback(routine_page):
     idle(page)
     expect(page.locator('#btn-coat-skip')).to_have_text('겉옷 다시 하기')
     page.evaluate("""async () => {
-      const s=await import('./routine_state.js?release=v40');
+      const s=await import('./routine_state.js?release=v41');
       for (const stepId of ['shoes_away','bag_away','wash_hands']) {
         const r=s.reduceRoutineCommand(doc,{context:childContext,expectedRevision:doc.revision,type:'complete',payload:{stepId}});
         r.document.revision=doc.revision+1; doc=r.document;
@@ -132,8 +132,8 @@ def test_late_fixed_file_captures_original_tab_theme_slot_and_conflict(routine_p
     setup_editor(page)
     page.evaluate("""async () => {
       editor.destroy();
-      const {createRoutineSettings}=await import('./routine_settings.js?release=v40');
-      const {reduceRoutineCommand}=await import('./routine_state.js?release=v40');
+      const {createRoutineSettings}=await import('./routine_settings.js?release=v41');
+      const {reduceRoutineCommand}=await import('./routine_state.js?release=v41');
       window.releaseFile=null;
       window.editor=createRoutineSettings({getDocument:()=>doc,getContext:()=>childContext,
         now:()=>new Date('2026-12-02T01:00:00Z'),
@@ -167,35 +167,35 @@ def test_late_fixed_file_captures_original_tab_theme_slot_and_conflict(routine_p
 
 def test_release_links_and_unique_editor_ids():
     html = (Path(__file__).resolve().parents[1] / 'web/index.html').read_text(encoding='utf-8')
-    assert 'content="v40"' in html
+    assert 'content="v41"' in html
     for link in re.findall(r'(?:src|href)="(\./[^"]+)"', html):
         if link == './manifest.json' or link.startswith('./api/'):
             assert '?' not in link
             continue
-        assert 'release=v40' in link, link
+        assert 'release=v41' in link, link
     ids = re.findall(r'\bid="([^"]+)"', html)
     assert len(ids) == len(set(ids))
-    assert './after_school.css?release=v40' in html
-    assert './routine_settings.css?release=v40' in html
+    assert './after_school.css?release=v41' in html
+    assert './routine_settings.css?release=v41' in html
 
 
 def test_sixteen_fixed_slots_real_upload_clear_and_reduced_preview(routine_page):
     page = routine_page
     setup_editor(page, child_mode='after_school', day='2026-12-02')
     png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=')
-    for theme in ('babyshark', 'pororo', 'tayo', 'numberblocks', 'numberblocks610'):
+    for theme in ('babyshark', 'pororo', 'tayo', 'numberblocks', 'numberblocks610', 'carbot'):
         page.locator(f'[data-theme-choice="{theme}"]').click()
         idle(page)
         for step in ('shoes_away', 'outerwear_away', 'bag_away', 'wash_hands'):
             page.locator(f'[data-custom-slot="{step}"]').set_input_files({'name':f'{theme}-{step}.png','mimeType':'image/png','buffer':png})
             page.wait_for_function('([theme,step]) => !!doc.afterSchoolImagesByTheme?.[theme]?.[step]', arg=[theme, step])
             idle(page)
-    assert page.evaluate('Object.values(doc.afterSchoolImagesByTheme).flatMap(Object.values).filter(Boolean).length') == 20
+    assert page.evaluate('Object.values(doc.afterSchoolImagesByTheme).flatMap(Object.values).filter(Boolean).length') == 24
     before = page.evaluate('structuredClone(doc.afterSchoolImagesByTheme)')
     page.locator('[data-reset-custom-slot="bag_away"]').click()
     idle(page)
     after = page.evaluate('doc.afterSchoolImagesByTheme')
-    before['numberblocks610']['bag_away'] = None
+    before['carbot']['bag_away'] = None
     assert after == before
     page.locator('#chk-reduce-motion').check()
     idle(page)
@@ -251,8 +251,8 @@ def test_other_tab_revision_is_not_automatically_reapplied(routine_page):
     setup_editor(page)
     page.evaluate("""async () => {
       editor.destroy();
-      const {createRoutineSettings}=await import('./routine_settings.js?release=v40');
-      const {reduceRoutineCommand}=await import('./routine_state.js?release=v40');
+      const {createRoutineSettings}=await import('./routine_settings.js?release=v41');
+      const {reduceRoutineCommand}=await import('./routine_state.js?release=v41');
       let external=true;
       window.editor=createRoutineSettings({getDocument:()=>doc,getContext:()=>childContext,
         now:()=>new Date('2026-12-02T01:00:00Z'),commit:async command=>{

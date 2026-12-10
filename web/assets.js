@@ -352,6 +352,35 @@ const NUMBERBLOCKS610_STAMP_SVG = `
   <text x="90" y="141" text-anchor="middle" font-size="19" font-weight="700" fill="#fff">숫자 도장!</text>
 </svg>`;
 
+const CARBOT_ROBOT_SVG = `
+  <line x1="60" y1="12" x2="60" y2="26" stroke="#7c240c" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="60" cy="11" r="6" fill="#ffb300" stroke="#7c240c" stroke-width="3"/>
+  <rect x="24" y="26" width="72" height="50" rx="14" fill="#d84315" stroke="#7c240c" stroke-width="4"/>
+  <rect x="14" y="40" width="10" height="22" rx="4" fill="#1b6ca8" stroke="#10365e" stroke-width="3"/>
+  <rect x="96" y="40" width="10" height="22" rx="4" fill="#1b6ca8" stroke="#10365e" stroke-width="3"/>
+  <rect x="34" y="37" width="52" height="24" rx="8" fill="#e6f4ff" stroke="#10365e" stroke-width="3"/>
+  <circle cx="48" cy="49" r="5" fill="#10365e"/>
+  <circle cx="72" cy="49" r="5" fill="#10365e"/>
+  <circle cx="46.5" cy="47.5" r="1.8" fill="#ffffff"/>
+  <circle cx="70.5" cy="47.5" r="1.8" fill="#ffffff"/>
+  <path d="M51 66 Q60 72 69 66" fill="none" stroke="#fff3e0" stroke-width="3" stroke-linecap="round"/>
+  <rect x="29" y="79" width="62" height="28" rx="10" fill="#1b6ca8" stroke="#10365e" stroke-width="4"/>
+  <polygon points="60,84 63.5,91 71,92 65.5,97 67,104 60,100.5 53,104 54.5,97 49,92 56.5,91" fill="#ffd54f" stroke="#7c240c" stroke-width="1.8"/>`;
+
+const CARBOT_MASCOT_SVG = `
+<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  ${CARBOT_ROBOT_SVG}
+</svg>`;
+
+const CARBOT_STAMP_SVG = `
+<svg viewBox="0 0 180 180" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <circle cx="90" cy="90" r="82" fill="#fff3ed" stroke="#c83e14" stroke-width="7"/>
+  <circle cx="90" cy="90" r="71" fill="none" stroke="#1b6ca8" stroke-width="3.5" stroke-dasharray="8 6"/>
+  <g transform="translate(36, 15) scale(.9)">${CARBOT_ROBOT_SVG}</g>
+  <rect x="24" y="118" width="132" height="34" rx="17" fill="#c83e14" stroke="#fff" stroke-width="3"/>
+  <text x="90" y="141" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">출동 도장!</text>
+</svg>`;
+
 export const THEMES = {
   babyshark: {
     id: "babyshark",
@@ -399,6 +428,16 @@ export const THEMES = {
     mascotSvg: NUMBERBLOCKS610_MASCOT_SVG,
     stampSvg: NUMBERBLOCKS610_STAMP_SVG,
     stampTitle: "숫자 도장!",
+    preferThemeMedia: true,
+  },
+  carbot: {
+    id: "carbot",
+    name: "카봇",
+    badge: "🤖 카봇",
+    themeColor: "#c83e14",
+    mascotSvg: CARBOT_MASCOT_SVG,
+    stampSvg: CARBOT_STAMP_SVG,
+    stampTitle: "출동 도장!",
     preferThemeMedia: true,
   },
 };
