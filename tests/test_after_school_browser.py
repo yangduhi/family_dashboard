@@ -238,7 +238,7 @@ def test_after_school_play_touches_restore_and_roll_over(browser_and_url):
         assert take_notes(2)[0]["note"] != reset[0]["note"]
         page.wait_for_function("window.wordVoicePlays.length === 1")
         expected_range = page.evaluate("""async word => {
-            const {WORD_VOICE, WORD_VOICE_RATE} = await import('./word-voice.js?release=v41');
+            const {WORD_VOICE, WORD_VOICE_RATE} = await import('./word-voice.js?release=v42');
             return WORD_VOICE[word].map(samples => samples / WORD_VOICE_RATE);
         }""", original_words[0])
         first_voice = page.evaluate("window.wordVoicePlays[0]")
@@ -575,7 +575,7 @@ def test_production_weather_layout_parity_tomorrow_only_and_restore(browser_and_
     try:
         page.goto(url)
         expect(page.locator("#dashboard-shell")).to_have_attribute("data-routine-id", "morning")
-        expect(page.locator("meta[name='family-dashboard-release']")).to_have_attribute("content", "v41")
+        expect(page.locator("meta[name='family-dashboard-release']")).to_have_attribute("content", "v42")
         assert_complete_forecast(page, False)
         expect(native).to_have_count(2)
         for element in native.all():

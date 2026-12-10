@@ -530,6 +530,7 @@ def test_browser_child_lock_touch_holds_and_theme_persistence(tmp_path: Path) ->
             # Section 6 direct GIF upload with empty MIME preserves data:image/gif (never flattened to JPEG)
             empty_mime_gif = tmp_path / "direct_slot.gif"
             empty_mime_gif.write_bytes(TINY_GIF_BYTES)
+            page.locator("#other-theme-custom-media summary").click()
             with page.expect_response(
                 lambda r: r.url.endswith("/api/v2/state") and r.request.method == "POST" and r.status == 200
             ):
@@ -708,6 +709,7 @@ def test_browser_theme_mascots_and_generated_stamp(tmp_path: Path) -> None:
             _open_parent_dialog_by_touch(page)
 
             # 1. Register common mascot first + babyshark-specific mascot
+            page.locator("#other-theme-custom-media summary").click()
             with page.expect_response(
                 lambda r: r.url.endswith("/api/v2/state") and r.request.method == "POST" and r.status == 200
             ):

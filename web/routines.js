@@ -1,4 +1,4 @@
-import { STEP_META } from "./assets.js?release=v41";
+import { STEP_META } from "./assets.js?release=v42";
 
 export const MORNING_STEP_IDS = Object.freeze(["step1", "step2", "step3", "step4"]);
 export const AFTER_SCHOOL_STEP_IDS = Object.freeze([

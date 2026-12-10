@@ -13,9 +13,9 @@ from jsonschema import Draft202012Validator
 ROOT = Path(__file__).resolve().parents[1]
 PRELUDE = """
 import assert from 'node:assert/strict';
-import {getRoutine, AFTER_SCHOOL_STEP_IDS, MORNING_STEP_IDS, THEME_IDS} from './web/routines.js?release=v41';
+import {getRoutine, AFTER_SCHOOL_STEP_IDS, MORNING_STEP_IDS, THEME_IDS} from './web/routines.js?release=v42';
 import {seoulDateKey, isValidDateKey, getRunView, reduceRoutineCommand, migrateLegacyV1,
-  validateStateV2, getRoutineSettings, emptyEffects} from './web/routine_state.js?release=v41';
+  validateStateV2, getRoutineSettings, emptyEffects} from './web/routine_state.js?release=v42';
 const today = '2026-12-02';
 const context = {dateKey:today, routineId:'after_school'};
 let doc = migrateLegacyV1(null, null, null, today);

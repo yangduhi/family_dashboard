@@ -1,10 +1,10 @@
-import * as assets from "./assets.js?release=v41";
-import { getRoutineSettings, seoulDateKey } from "./routine_state.js?release=v41";
-import { afterSchoolArt } from "./after_school_view.js?release=v41";
+import * as assets from "./assets.js?release=v42";
+import { getRoutineSettings, seoulDateKey } from "./routine_state.js?release=v42";
+import { afterSchoolArt } from "./after_school_view.js?release=v42";
 import {
   loadRoutineMedia, clearRoutineMedia, importRoutineMedia, routineStepIds,
   selectRoutineMedia, resolveRoutineStepMedia,
-} from "./routine_media.js?release=v41";
+} from "./routine_media.js?release=v42";
 
 const MODE_LABEL = { morning: "등원", after_school: "하원" };
 const AFTER_TITLES = ["신발 정리", "겉옷 정리", "가방 정리", "손 씻기"];
@@ -72,8 +72,6 @@ export function createRoutineSettings({
   primary.append(byId("routine-child-name-field"), byId("routine-feedback-toggles"));
   const records = byId("routine-record-actions");
   records.querySelector(".btn-row").prepend(byId("coat-actions"));
-  const actionMedia = byId("routine-action-media");
-  actionMedia.querySelector(".media-pool-head").after(byId("media-pool-grid"));
   fields.insertBefore(byId("routine-morning-settings"), records);
   fields.append(byId("routine-extra-feedback"), byId("routine-device-settings"));
   byId("routine-device-settings").append(byId("routine-location-field"), byId("shell-release"));
@@ -246,8 +244,10 @@ export function createRoutineSettings({
     const run = document.days?.[target.dateKey]?.[target.routineId];
     const grid = byId("media-pool-grid");
     const fixedGrid = byId("custom-image-grid");
+    const otherGrid = byId("other-theme-custom-grid");
     grid.replaceChildren();
     fixedGrid.replaceChildren();
+    otherGrid?.replaceChildren();
     const steps = routineStepIds(target.routineId).map((id, index) => ({ id, title:
       target.routineId === "morning" ? assets.STEP_META[index].title : AFTER_TITLES[index] }));
     for (const step of steps) {
@@ -258,7 +258,8 @@ export function createRoutineSettings({
           const url = URL.createObjectURL(blob); urls.add(url); return url;
         } });
       const card = dom.createElement("div");
-      card.className = "media-pool-card";
+      card.className = "media-pool-card routine-step-tile";
+      card.dataset.customCard = step.id;
       const head = dom.createElement("div");
       head.className = "media-pool-card-head";
       const title = dom.createElement("h4");
@@ -271,19 +272,17 @@ export function createRoutineSettings({
       head.append(title);
       card.append(head);
       preview(card, resolved, step.title);
-      if (target.routineId === "after_school") {
-        card.classList.add("routine-step-tile");
-        card.dataset.customCard = step.id;
-        fixedCard(step.id, step.title, document.afterSchoolImagesByTheme?.[target.themeId]?.[step.id], null, true, card);
-      }
+      const fixed = target.routineId === "after_school" ? document.afterSchoolImagesByTheme?.[target.themeId]?.[step.id]
+        : settings.customImages?.[step.id];
+      fixedCard(step.id, step.title, fixed, null, true, card);
       const poolActions = dom.createElement("div");
       poolActions.className = "image-slot-actions routine-collection-actions";
       card.append(poolActions);
-      upload(poolActions, "+ 모음 추가", { poolStep: step.id }, (files) => {
+      upload(poolActions, "모음 추가", { poolStep: step.id }, (files) => {
         const original = { ...target, expectedRevision: getDocument().revision, stepId: step.id };
         enqueue(() => importFiles(original, files));
-      }, true);
-      appendButton(poolActions, "모음 비우기", () => {
+      }, true, ".zip,application/zip,application/x-zip-compressed,.png,image/png,.gif,image/gif");
+      appendButton(poolActions, "비우기", () => {
         const original = { ...target, expectedRevision: getDocument().revision, stepId: step.id };
         enqueue(async () => {
           await media.clearRoutineMedia(original);
@@ -293,29 +292,45 @@ export function createRoutineSettings({
         });
       }, { clearPoolStep: step.id }).disabled = !records.length;
       grid.append(card);
-      const fixed = target.routineId === "after_school" ? document.afterSchoolImagesByTheme?.[target.themeId]?.[step.id]
-        : settings.customImages?.[step.id];
-      if (target.routineId === "morning") fixedCard(step.id, `${assets.THEMES[target.themeId].badge} · ${step.title}`, fixed, resolved, true);
     }
-    for (const key of ["mascot", ...Object.keys(assets.THEMES).map((theme) => `mascot_${theme}`), "stamp", ...Object.keys(assets.THEMES).map((theme) => `stamp_${theme}`)]) {
+    const activeKeys = [`mascot_${target.themeId}`, `stamp_${target.themeId}`];
+    const allCustomKeys = ["mascot", ...Object.keys(assets.THEMES).map((theme) => `mascot_${theme}`), "stamp", ...Object.keys(assets.THEMES).map((theme) => `stamp_${theme}`)];
+    for (const key of activeKeys) {
+      const sep = key.indexOf("_");
+      const kind = key.slice(0, sep);
+      const theme = key.slice(sep + 1);
+      const label = `${assets.THEMES[theme].badge} ${kind === "mascot" ? "마스코트" : "도장"}`;
+      fixedCard(key, label, settings.customImages?.[key], null, false, fixedGrid);
+    }
+    const otherKeys = allCustomKeys.filter((key) => !activeKeys.includes(key));
+    for (const key of otherKeys) {
       const sep = key.indexOf("_");
       const kind = sep < 0 ? key : key.slice(0, sep);
       const theme = sep < 0 ? "" : key.slice(sep + 1);
       const label = `${theme ? assets.THEMES[theme].badge : "공통"} ${kind === "mascot" ? "마스코트" : "도장"}`;
-      fixedCard(key, label, settings.customImages?.[key], null, false);
+      fixedCard(key, label, settings.customImages?.[key], null, false, otherGrid || fixedGrid);
     }
 
     function fixedCard(key, label, value, resolved, actionImage, parent = fixedGrid) {
+      const inTile = parent !== fixedGrid && parent !== otherGrid;
       const card = dom.createElement("div");
       card.className = "image-slot-card";
-      if (parent === fixedGrid) card.dataset.customCard = key;
-      if (parent !== fixedGrid) card.classList.add("routine-tile-fixed");
-      const title = dom.createElement("h4");
-      title.className = "image-slot-title";
-      title.textContent = `${label} (${value ? "등록됨" : "기본 그림"})`;
-      card.append(title);
+      if (!inTile) {
+        card.dataset.customCard = key;
+        const title = dom.createElement("h4");
+        title.className = "image-slot-title";
+        title.textContent = `${label} (${value ? "등록됨" : "기본"})`;
+        card.append(title);
+      } else {
+        card.classList.add("routine-tile-fixed");
+      }
       if (resolved) preview(card, resolved, label);
-      upload(card, parent === fixedGrid ? "📷 바꾸기" : "고정 등록·교체", { customSlot: key }, (files) => {
+      const actions = inTile ? card : dom.createElement("div");
+      if (!inTile) {
+        actions.className = "image-slot-actions";
+        card.append(actions);
+      }
+      upload(actions, inTile ? "PNG 고정" : "PNG 등록", { customSlot: key }, (files) => {
         const original = { ...target, expectedRevision: getDocument().revision, stepId: key };
         // File decoding must not block tab/theme edits. Merge only the original unchanged slot.
         const before = fixedValue(getDocument(), original, actionImage);
@@ -327,8 +342,8 @@ export function createRoutineSettings({
         }), (error) => enqueue(() => { throw error; }));
         fileReads.add(reading);
         reading.finally(() => fileReads.delete(reading));
-      }, false, key.startsWith("mascot") ? "image/png,image/jpeg,image/gif,image/webp" : "image/*");
-      appendButton(card, parent === fixedGrid ? "기본" : "고정 해제", () => {
+      }, false, ".png,image/png");
+      appendButton(actions, inTile ? "해제" : "초기화", () => {
         const original = { ...target, expectedRevision: getDocument().revision, stepId: key };
         enqueue(() => writeFixed(original, null, actionImage));
       }, { resetCustomSlot: key }).disabled = !value;
