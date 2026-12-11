@@ -61,6 +61,96 @@ def test_scoped_media_storage_and_legacy_deletion(routine_page):
                       "id": "after_school:tayo:bag_away:same.gif", "text": "synthetic"}
 
 
+@pytest.mark.parametrize("routine_id", ["morning", "after_school"])
+def test_indexed_theme_reads_preserve_ids_order_and_all_buckets(routine_page, routine_id):
+    result = routine_page.evaluate("""async routineId => {
+      const m = await import('./routine_media.js?release=v42');
+      const old = await import('./media_store.js?release=v42');
+      const steps = m.routineStepIds(routineId);
+      const legacy = routineId === 'morning';
+      const db = await (legacy ? old.openMediaDb() : m.openRoutineMediaDb());
+      const records = [];
+      const expected = {};
+      for (const step of steps) {
+        expected[step] = [];
+        for (const name of ['z.gif', 'a.gif']) {
+          const id = legacy ? `legacy / ${step} : ${name}`
+            : m.buildRoutineMediaRecordId({routineId,themeId:'tayo',stepId:step,relPath:name});
+          records.push({id,routineId,theme:'tayo',step,relPath:name,
+            blob:new Blob([`${step}/${name}`],{type:'image/gif'})});
+          expected[step].unshift([id, `${step}/${name}`]);
+        }
+      }
+      const base = records[0];
+      records.push({...base,id:'other-theme',theme:'pororo'});
+      records.push({...base,id:'unknown-step',step:'unknown'});
+      if (legacy) {
+        records.push({...base,id:'poster-one',relPath:'posters/hidden.png'});
+        records.push({...base,id:'poster-two',relPath:'nested/POSTER/hidden.png'});
+        for (const key of ['constructor','toString','__proto__']) {
+          records.push({...base,id:`bad-theme-${key}`,theme:key});
+          records.push({...base,id:`bad-step-${key}`,step:key});
+        }
+      } else {
+        records.push({...base,id:'wrong-original-id'});
+        records.push({...base,id:7});
+        records.push({...base,id:`after_school:tayo:${steps[0]}:./bad.gif`,relPath:'./bad.gif'});
+        records.push({...base,id:'other-routine',routineId:'morning'});
+      }
+      await new Promise((resolve,reject) => {
+        const tx = db.transaction('mediaPool','readwrite');
+        records.forEach(record => tx.objectStore('mediaPool').put(record));
+        tx.oncomplete = resolve;
+        tx.onerror = tx.onabort = () => reject(tx.error);
+      });
+      db.close();
+      const summarize = async buckets => Object.fromEntries(await Promise.all(
+        Object.entries(buckets).map(async ([step,items]) => [step,
+          await Promise.all(items.map(async item => [item.id,await item.blob.text()]))])));
+      // Keep the no-argument legacy API as the compatibility reference.
+      const all = legacy ? await old.loadMediaPoolByTheme() : null;
+      const allSummary = all ? await summarize(all.tayo) : null;
+      const originalStoreGetAll = IDBObjectStore.prototype.getAll;
+      const originalIndexGetAll = IDBIndex.prototype.getAll;
+      const queries = [];
+      IDBObjectStore.prototype.getAll = function () { throw new Error('full store.getAll forbidden'); };
+      IDBIndex.prototype.getAll = function (range) {
+        const key = (theme,step,routine=routineId) => legacy ? [theme,step] : [routine,theme,step];
+        queries.push({index:this.name,
+          themes:['tayo','babyshark'].filter(theme => steps.some(step => range.includes(key(theme,step)))),
+          otherTheme:steps.some(step => range.includes(key('pororo',step))),
+          otherRoutine:!legacy && steps.some(step => range.includes(key('tayo',step,'morning')))});
+        return originalIndexGetAll.apply(this,arguments);
+      };
+      try {
+        const scope = {routineId,themeId:'tayo'};
+        const full = await summarize(await m.loadRoutineMedia(scope));
+        const withStep = await summarize(await m.loadRoutineMedia({...scope,stepId:steps[0]}));
+        const empty = await summarize(await m.loadRoutineMedia({...scope,themeId:'babyshark'}));
+        return {steps,expected,full,withStep,empty,queries,allSummary,
+          allThemes:all && Object.keys(all), allSteps:all && Object.values(all).map(Object.keys),
+          otherCount:all && all.pororo[steps[0]].length};
+      } finally {
+        IDBObjectStore.prototype.getAll = originalStoreGetAll;
+        IDBIndex.prototype.getAll = originalIndexGetAll;
+      }
+    }""", routine_id)
+    assert result["full"] == result["withStep"] == result["expected"]
+    assert result["empty"] == {step: [] for step in result["steps"]}
+    assert len(result["steps"]) == 4
+    assert result["queries"]
+    assert {theme for query in result["queries"] for theme in query["themes"]} == {"tayo", "babyshark"}
+    for query in result["queries"]:
+        assert query["index"] == ("byThemeStep" if routine_id == "morning" else "byRoutineThemeStep")
+        assert len(query["themes"]) == 1
+        assert query["otherTheme"] is query["otherRoutine"] is False
+    if routine_id == "morning":
+        assert result["allSummary"] == result["expected"]
+        assert result["allThemes"] == ["babyshark", "pororo", "tayo", "numberblocks", "numberblocks610", "carbot"]
+        assert result["allSteps"] == [result["steps"]] * 6
+        assert result["otherCount"] == 1
+
+
 def test_strict_media_scopes_and_zip_classification(routine_page):
     result = routine_page.evaluate("""async () => {
       const m = await import('./routine_media.js?release=v42');

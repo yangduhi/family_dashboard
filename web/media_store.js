@@ -2,12 +2,13 @@
  * Tablet-local IndexedDB media pool, zero-dep ZIP slice parser, and session random picker.
  * Works in both browser ES modules and Node.js unit tests (pure functions).
  */
+import { MORNING_STEP_IDS, THEME_IDS } from "./routines.js?release=v42";
 
 export const MEDIA_DB_NAME = "family_dashboard_media_v1";
 export const MEDIA_DB_VERSION = 1;
 export const MEDIA_STORE_NAME = "mediaPool";
-export const STEP_IDS = Object.freeze(["step1", "step2", "step3", "step4"]);
-export const SUPPORTED_THEMES = Object.freeze(["babyshark", "pororo", "tayo", "numberblocks", "numberblocks610", "carbot"]);
+export const STEP_IDS = MORNING_STEP_IDS;
+export const SUPPORTED_THEMES = THEME_IDS;
 export const MAX_ZIP_ENTRY_BYTES = 52_428_800; // 50 MB per animation file
 
 const IMAGE_MIME_BY_EXT = Object.freeze({
@@ -20,7 +21,7 @@ const IMAGE_MIME_BY_EXT = Object.freeze({
 });
 
 export function createEmptyMediaBuckets() {
-  return { step1: [], step2: [], step3: [], step4: [] };
+  return Object.fromEntries(STEP_IDS.map((step) => [step, []]));
 }
 
 export function normalizeRelPath(rawPath) {
@@ -46,6 +47,10 @@ export function getImageMimeType(fileName) {
   const dotIdx = lower.lastIndexOf(".");
   if (dotIdx < 0) return null;
   return IMAGE_MIME_BY_EXT[lower.slice(dotIdx)] || null;
+}
+
+export function resolveUploadedImageMime(file) {
+  return String(file?.type || getImageMimeType(file?.name) || "").toLowerCase();
 }
 
 const POSTER_DIRECTORY = /(^|\/)posters?\//i;
@@ -376,7 +381,7 @@ export async function putMediaItems(items) {
   }
 }
 
-export async function loadMediaPoolByTheme() {
+export async function loadMediaPoolByTheme(themeId) {
   const result = Object.fromEntries(SUPPORTED_THEMES.map((theme) => [theme, createEmptyMediaBuckets()]));
   if (typeof indexedDB === "undefined") return result;
 
@@ -384,12 +389,15 @@ export async function loadMediaPoolByTheme() {
   try {
     const records = await new Promise((resolve, reject) => {
       const tx = db.transaction(MEDIA_STORE_NAME, "readonly");
-      const req = tx.objectStore(MEDIA_STORE_NAME).getAll();
+      const store = tx.objectStore(MEDIA_STORE_NAME);
+      const req = themeId === undefined ? store.getAll()
+        : store.index("byThemeStep").getAll(IDBKeyRange.bound([themeId], [themeId, []]));
       req.onsuccess = () => resolve(req.result || []);
       req.onerror = () => reject(req.error || new Error("미디어 목록 조회에 실패했습니다."));
     });
     records.forEach((rec) => {
-      if (!POSTER_DIRECTORY.test(rec.relPath) && result[rec.theme] && result[rec.theme][rec.step]) {
+      if (!POSTER_DIRECTORY.test(rec.relPath) && Object.hasOwn(result, rec.theme)
+        && Object.hasOwn(result[rec.theme], rec.step)) {
         result[rec.theme][rec.step].push(rec);
       }
     });

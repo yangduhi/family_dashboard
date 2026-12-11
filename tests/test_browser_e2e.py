@@ -7,6 +7,7 @@ import re
 import threading
 import time
 import zipfile
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -40,6 +41,19 @@ MOCK_FORECAST_JSON = {
 MOCK_AIR_JSON = {
     "current": {"pm10": 18.0, "pm2_5": 9.0},
 }
+
+
+@contextmanager
+def dashboard_server(state_file: Path):
+    web = Path(__file__).resolve().parents[1] / "web"
+    with start_server(web, state_file=state_file) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}/"
+        finally:
+            server.shutdown()
+            thread.join()
 
 
 def _read_v2_document(page, key="state", *, after_revision=None):
@@ -203,11 +217,7 @@ def _check_expanded_clock(page, face, dialog):
 
 
 def test_clock_expansion_gestures_focus_art_and_layout(tmp_path: Path) -> None:
-    root = Path(__file__).resolve().parents[1]
-    srv = start_server(root / "web", store={"items": []}, state_file=tmp_path / "state.json", port=0)
-    thread = threading.Thread(target=srv.serve_forever, daemon=True)
-    thread.start()
-    try:
+    with dashboard_server(tmp_path / "state.json") as base_url:
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
             for theme in ("babyshark", "pororo", "tayo", "numberblocks", "numberblocks610", "carbot"):
@@ -224,7 +234,7 @@ def test_clock_expansion_gestures_focus_art_and_layout(tmp_path: Path) -> None:
                 page.add_init_script(f"localStorage.setItem('family_dashboard_state_v1', JSON.stringify({json.dumps(seed)}))")
                 page.clock.install(time=datetime(2026, 11, 23, 1, 8, tzinfo=timezone.utc))
                 page.clock.pause_at(datetime(2026, 11, 23, 1, 9, tzinfo=timezone.utc))
-                page.goto(f"http://127.0.0.1:{srv.server_port}/")
+                page.goto(base_url)
                 expect(page.locator("html")).to_have_attribute("data-theme", theme)
                 assert page.evaluate("JSON.parse(localStorage.getItem('family_dashboard_state_v1'))") == seed
                 saved = _read_v2_document(page)["preferences"]["customImages"]
@@ -238,6 +248,13 @@ def test_clock_expansion_gestures_focus_art_and_layout(tmp_path: Path) -> None:
                 assert trigger.evaluate("(el, face) => el.tagName === 'BUTTON' && el.parentElement === face.parentElement", original)
                 expect(face).to_have_attribute("role", "img")
                 if theme == "babyshark":
+                    countdown = page.locator("#countdown-value")
+                    text_node = countdown.evaluate_handle("el => el.firstChild")
+                    page.clock.run_for(1000)
+                    assert countdown.evaluate("(el, node) => el.firstChild === node", text_node)
+                    page.clock.fast_forward(60_000)
+                    expect(face).to_have_attribute("aria-label", "현재 시각 오전 10:10")
+                    text_node.dispose()
                     page.evaluate("""() => {
                       Element.prototype.requestFullscreen = async () => {
                         window.clockFullscreenDenied = true;
@@ -310,23 +327,9 @@ def test_clock_expansion_gestures_focus_art_and_layout(tmp_path: Path) -> None:
                 assert page.evaluate("window.newClockIntervals") == 0
                 page.close()
             browser.close()
-    finally:
-        srv.shutdown()
-        srv.server_close()
-        thread.join(timeout=2)
 
 
 def test_browser_child_lock_touch_holds_and_theme_persistence(tmp_path: Path) -> None:
-    root = Path(__file__).resolve().parents[1]
-    srv = start_server(
-        root / "web",
-        store={"items": []},
-        state_file=tmp_path / "dashboard_state.json",
-        port=0,
-    )
-    th = threading.Thread(target=srv.serve_forever, daemon=True)
-    th.start()
-
     zip_path = tmp_path / "sample_pack.zip"
     with zipfile.ZipFile(zip_path, "w") as zf:
         zf.writestr("아기상어/등원준비/01_breakfast.gif", TINY_GIF_BYTES, compress_type=zipfile.ZIP_DEFLATED)
@@ -342,8 +345,7 @@ def test_browser_child_lock_touch_holds_and_theme_persistence(tmp_path: Path) ->
     page_errors: list[str] = []
     weather_urls: list[str] = []
 
-    try:
-        base_url = f"http://127.0.0.1:{srv.server_port}/"
+    with dashboard_server(tmp_path / "dashboard_state.json") as base_url:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True)
             context = browser.new_context(
@@ -609,28 +611,13 @@ def test_browser_child_lock_touch_holds_and_theme_persistence(tmp_path: Path) ->
 
             context.close()
             browser.close()
-    finally:
-        srv.shutdown()
-        srv.server_close()
-        th.join(timeout=3)
 
     assert console_errors == [], f"Unexpected browser console errors: {console_errors}"
     assert page_errors == [], f"Unexpected browser page errors: {page_errors}"
 
 
 def test_browser_broken_image_falls_back_to_svg(tmp_path: Path) -> None:
-    root = Path(__file__).resolve().parents[1]
-    srv = start_server(
-        root / "web",
-        store={"items": []},
-        state_file=tmp_path / "dashboard_state.json",
-        port=0,
-    )
-    th = threading.Thread(target=srv.serve_forever, daemon=True)
-    th.start()
-
-    try:
-        base_url = f"http://127.0.0.1:{srv.server_port}/"
+    with dashboard_server(tmp_path / "dashboard_state.json") as base_url:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True)
             context = browser.new_context(
@@ -667,28 +654,13 @@ def test_browser_broken_image_falls_back_to_svg(tmp_path: Path) -> None:
 
             context.close()
             browser.close()
-    finally:
-        srv.shutdown()
-        srv.server_close()
-        th.join(timeout=3)
 
 
 def test_browser_theme_mascots_and_generated_stamp(tmp_path: Path) -> None:
-    root = Path(__file__).resolve().parents[1]
-    srv = start_server(
-        root / "web",
-        store={"items": []},
-        state_file=tmp_path / "dashboard_state.json",
-        port=0,
-    )
-    th = threading.Thread(target=srv.serve_forever, daemon=True)
-    th.start()
-
     console_errors: list[str] = []
     page_errors: list[str] = []
 
-    try:
-        base_url = f"http://127.0.0.1:{srv.server_port}/"
+    with dashboard_server(tmp_path / "dashboard_state.json") as base_url:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True)
             context = browser.new_context(
@@ -789,10 +761,6 @@ def test_browser_theme_mascots_and_generated_stamp(tmp_path: Path) -> None:
 
             context.close()
             browser.close()
-    finally:
-        srv.shutdown()
-        srv.server_close()
-        th.join(timeout=3)
 
     assert console_errors == [], f"Unexpected browser console errors: {console_errors}"
     assert page_errors == [], f"Unexpected browser page errors: {page_errors}"
@@ -831,7 +799,6 @@ def test_browser_theme_mascots_and_generated_stamp(tmp_path: Path) -> None:
 def test_theme_png_and_zip_on_tablet_and_offline(
     tmp_path: Path, theme: str, theme_name: str, theme_color: str, stamp_title: str, entries: tuple[str, ...]
 ) -> None:
-    root = Path(__file__).resolve().parents[1]
     zip_path = tmp_path / f"{theme}_morning.zip"
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for name in entries:
@@ -841,10 +808,7 @@ def test_theme_png_and_zip_on_tablet_and_offline(
         archive.writestr(entries[0], b"invalid GIF")
 
     shared_png = "data:image/png;base64," + base64.b64encode(TINY_PNG_BYTES).decode()
-    srv = start_server(root / "web", store={"items": []}, state_file=tmp_path / "state.json", port=0)
-    thread = threading.Thread(target=srv.serve_forever, daemon=True)
-    thread.start()
-    try:
+    with dashboard_server(tmp_path / "state.json") as base_url:
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
             context = browser.new_context(
@@ -857,7 +821,7 @@ def test_theme_png_and_zip_on_tablet_and_offline(
             )
             page = context.new_page()
             page.route("https://**/*", lambda route: route.abort())
-            page.goto(f"http://127.0.0.1:{srv.server_port}/")
+            page.goto(base_url)
             page.wait_for_function("navigator.serviceWorker.controller !== null")
             assert _read_v2_document(page)["preferences"]["customImages"]["step1"] == shared_png
             original_v1 = page.evaluate("localStorage.getItem('family_dashboard_state_v1')")
@@ -971,22 +935,13 @@ def test_theme_png_and_zip_on_tablet_and_offline(
             assert page.evaluate("localStorage.getItem('family_dashboard_state_v1')") == original_v1
             context.close()
             browser.close()
-    finally:
-        srv.shutdown()
-        srv.server_close()
-        thread.join(timeout=3)
 
 
 @pytest.mark.parametrize("timezone_id", ["Asia/Seoul", "UTC"])
 def test_morning_kst_midnight_preserves_open_run_and_starts_new_document(tmp_path: Path, timezone_id: str) -> None:
-    root = Path(__file__).resolve().parents[1]
-    server = start_server(root / "web", {}, state_file=tmp_path / "state.json", port=0)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    url = f"http://127.0.0.1:{server.server_port}/"
     before = datetime(2026, 12, 2, 14, 59, 58, tzinfo=timezone.utc)
     after = datetime(2026, 12, 2, 15, 0, 2, tzinfo=timezone.utc)
-    try:
+    with dashboard_server(tmp_path / "state.json") as url:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             context = browser.new_context(timezone_id=timezone_id, has_touch=True, service_workers="block")
@@ -1023,20 +978,10 @@ def test_morning_kst_midnight_preserves_open_run_and_starts_new_document(tmp_pat
             assert new_run["doneOrder"] == [] and new_run["finaleClaimed"] is False
             context.close()
             browser.close()
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
 
 
 def test_stamp_feedback_timing_preferences_and_offline(tmp_path: Path) -> None:
-    root = Path(__file__).resolve().parents[1]
-    server = start_server(root / "web", {}, state_file=tmp_path / "state.json", port=0)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    url = f"http://127.0.0.1:{server.server_port}/"
-
-    try:
+    with dashboard_server(tmp_path / "state.json") as url:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
             context = browser.new_context(
@@ -1281,7 +1226,3 @@ def test_stamp_feedback_timing_preferences_and_offline(tmp_path: Path) -> None:
             assert page.evaluate("speechCount") == 0
             context.close()
             browser.close()
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)

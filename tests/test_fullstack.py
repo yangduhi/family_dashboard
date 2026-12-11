@@ -257,15 +257,12 @@ import {{
   UNDO_HOLD_MS,
   PARENT_HOLD_MS,
   normalizeDailyState,
-  getActiveStepIndex,
-  getLastCompletedIndex,
-  applyStamp,
-  undoLastStamp,
   computeCountdown,
   resolveUploadedImageMime,
   resolveThemeMascotUrl,
   resolveThemeStampUrl,
 }} from {json.dumps(app_url)};
+import {{getRunView, migrateLegacyV1, reduceRoutineCommand}} from {json.dumps((root / "web/routine_state.js").resolve().as_uri())};
 import {{
   buildMediaRecordId,
   classifyMediaPath,
@@ -298,24 +295,17 @@ assert.deepEqual(todayReset.location, {{
 }});
 
 // 2. Strict single-active-step stamp & undo guard
-let st = normalizeDailyState({{ stepsCompleted: [false, false, false, false], lastStampedDate: '2026-11-18' }}, '2026-11-18');
-assert.equal(getActiveStepIndex(st.stepsCompleted), 0);
-assert.equal(getLastCompletedIndex(st.stepsCompleted), -1);
-
-// Tapping locked step 2 must NOT stamp
-const blocked = applyStamp(st, 2, '2026-11-18');
-assert.deepEqual(blocked.stepsCompleted, [false, false, false, false]);
-
-// Tapping active step 0 stamps step 0
-st = applyStamp(st, 0, '2026-11-18');
-assert.deepEqual(st.stepsCompleted, [true, false, false, false]);
-assert.equal(getActiveStepIndex(st.stepsCompleted), 1);
-assert.equal(getLastCompletedIndex(st.stepsCompleted), 0);
-
-// Undo reverts the last completed step
-st = undoLastStamp(st);
-assert.deepEqual(st.stepsCompleted, [false, false, false, false]);
-assert.equal(getActiveStepIndex(st.stepsCompleted), 0);
+const context = {{ dateKey: '2026-11-18', routineId: 'morning' }};
+let doc = migrateLegacyV1(yesterday, null, null, context.dateKey);
+const command = (type, payload) => reduceRoutineCommand(doc, {{ context, expectedRevision: doc.revision, type, payload }}).document;
+assert.equal(getRunView(doc, context).activeStepId, 'step1');
+assert.throws(() => command('complete', {{stepId: 'step3'}}), error => error.code === 'INVALID_COMMAND');
+doc = command('complete', {{stepId: 'step1'}});
+assert.equal(getRunView(doc, context).activeStepId, 'step2');
+assert.equal(getRunView(doc, context).lastDoneStepId, 'step1');
+doc = command('undo', {{expectedStepId: 'step1'}});
+assert.equal(getRunView(doc, context).activeStepId, 'step1');
+assert.equal(getRunView(doc, context).lastDoneStepId, null);
 
 // 3. Countdown clamping (normal & past departure)
 const c1 = computeCountdown(new Date(2026, 10, 18, 8, 10, 0), '07:50', '08:50');

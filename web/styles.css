@@ -2192,14 +2192,6 @@ html:is([data-theme="babyshark"], [data-theme="tayo"], [data-theme="numberblocks
   border-radius: 999px;
 }
 
-.media-pool-sample {
-  font-size: 11px;
-  color: #64748b;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .dialog-foot {
   padding: 12px 22px;
   border-top: 2px solid var(--card-border);

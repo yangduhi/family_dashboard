@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
 
+from .json_store import atomic_write_json
 from .state_v2 import MAX_BODY_BYTES, StateV2Error, StateV2Store
 
 SUPPORTED_THEMES = ("babyshark", "pororo", "tayo", "numberblocks", "numberblocks610", "carbot")
@@ -182,13 +183,6 @@ def validate_dashboard_state(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(path)
-
-
 def make_handler(web_dir: Path, store: dict[str, Any], state_file: Path | None = None,
                  state_v2_file: Path | None = None):
     """Create a request handler serving static PWA files and dashboard state endpoints."""
@@ -216,7 +210,7 @@ def make_handler(web_dir: Path, store: dict[str, Any], state_file: Path | None =
                 candidate["customImages"] = {**previous["customImages"], **payload["customImages"]}
             validated = validate_dashboard_state(candidate)
             if state_file is not None:
-                _atomic_write_json(state_file, validated)
+                atomic_write_json(state_file, validated, indent=2)
                 legacy_state_available = True
             store["state"] = validated
             return validated

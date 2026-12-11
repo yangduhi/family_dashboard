@@ -159,11 +159,6 @@ def test_required_new_asset_retry_and_both_modes_after_browser_restart(tmp_path,
             self.end_headers()
             self.wfile.write(body)
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    server.daemon_threads = True
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    origin = f"http://127.0.0.1:{server.server_port}/"
     manifest = json.loads(((old or new) / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["start_url"] == "./"
     # Chromium's nested CacheStorage paths can exceed Windows MAX_PATH under pytest.
@@ -171,6 +166,11 @@ def test_required_new_asset_retry_and_both_modes_after_browser_restart(tmp_path,
     profile = Path(profile_temp.name)
     errors = []
     context = None
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    origin = f"http://127.0.0.1:{server.server_port}/"
     try:
         with sync_playwright() as pw:
             def launch(offline=False):

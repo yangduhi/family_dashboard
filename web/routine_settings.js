@@ -1,3 +1,5 @@
+import { getRoutine } from "./routines.js?release=v42";
+import { resolveUploadedImageMime, MAX_ZIP_ENTRY_BYTES } from "./media_store.js?release=v42";
 import * as assets from "./assets.js?release=v42";
 import { getRoutineSettings, seoulDateKey } from "./routine_state.js?release=v42";
 import { afterSchoolArt } from "./after_school_view.js?release=v42";
@@ -6,8 +8,6 @@ import {
   selectRoutineMedia, resolveRoutineStepMedia,
 } from "./routine_media.js?release=v42";
 
-const MODE_LABEL = { morning: "등원", after_school: "하원" };
-const AFTER_TITLES = ["신발 정리", "겉옷 정리", "가방 정리", "손 씻기"];
 const SOURCE_LABEL = { "theme-fixed": "테마 고정 그림", "common-fixed": "공통 고정 그림", pool: "모음", default: "기본 내장 그림" };
 const ERROR_MESSAGE = {
   REVISION_CONFLICT: "진행을 새로 불러왔어요. 다시 눌러 주세요.",
@@ -15,22 +15,13 @@ const ERROR_MESSAGE = {
   INVALID_STORED_STATE: "저장 자료를 확인할 수 없습니다. 복구가 필요합니다.",
 };
 
-export function getEditorRunContext(document, childContext, routineId, now = new Date()) {
-  routineStepIds(routineId);
-  return { routineId, dateKey: childContext.routineId === routineId ? childContext.dateKey : seoulDateKey(now) };
-}
-
-export function getRoutineEditorSettings(document, routineId) {
-  return getRoutineSettings(document, routineId);
-}
-
 export async function readRoutineFixedImage(file, slot, dom = globalThis.document) {
-  const mime = (file.type || ({ png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml" })[file.name?.split(".").at(-1)?.toLowerCase()] || "").toLowerCase();
+  const mime = resolveUploadedImageMime(file);
   if (!/^image\/(png|jpeg|gif|webp|svg\+xml)$/.test(mime)) throw new Error("PNG·JPG·GIF·WebP·SVG 이미지를 선택해 주세요.");
   if (slot.startsWith("mascot") && (mime === "image/svg+xml" || /\.svgz?$/i.test(file.name))) {
     throw new Error("마스코트는 기본 그림을 사용하거나 PNG·JPG·GIF·WebP로 등록해 주세요.");
   }
-  if (file.size > 52_428_800) throw new Error("이미지는 50MB 이하여야 합니다.");
+  if (file.size > MAX_ZIP_ENTRY_BYTES) throw new Error("이미지는 50MB 이하여야 합니다.");
   if (["image/gif", "image/webp", "image/svg+xml"].includes(mime) && file.size > 900_000) {
     throw new Error("900KB 초과 이미지는 행동 그림 모음에 추가해 주세요.");
   }
@@ -100,7 +91,10 @@ export function createRoutineSettings({
     listeners.push(() => node.removeEventListener(type, listener));
   };
   const note = (message, id = "save-status-note") => { byId(id).textContent = message; };
-  const getEditorContext = () => getEditorRunContext(getDocument(), getContext(), editorRoutineId, now());
+  function getEditorContext() {
+    const child = getContext();
+    return { routineId: editorRoutineId, dateKey: child.routineId === editorRoutineId ? child.dateKey : seoulDateKey(now()) };
+  }
   const progressSignature = (document, target) => {
     const run = document.days?.[target.dateKey]?.[target.routineId];
     return JSON.stringify({ steps: Object.fromEntries(routineStepIds(target.routineId).map((id) => [id, run?.steps?.[id] ?? "pending"])),
@@ -109,7 +103,7 @@ export function createRoutineSettings({
   const capture = () => {
     const document = getDocument();
     const context = getEditorContext();
-    return { ...context, themeId: getRoutineEditorSettings(document, editorRoutineId).theme,
+    return { ...context, themeId: getRoutineSettings(document, editorRoutineId).theme,
       expectedRevision: document.revision, generation, progressBaseline: progressSignature(document, context),
       selectionBaseline: JSON.stringify(document.days?.[context.dateKey]?.[context.routineId]?.mediaSelectionByTheme ?? {}) };
   };
@@ -144,7 +138,7 @@ export function createRoutineSettings({
     if (revision < observedRevision) {
       let ownedRevision = revision;
       while (ownedRevision < observedRevision && ownRevisions.has(ownedRevision)) ownedRevision = ownRevisions.get(ownedRevision);
-      const sameTheme = getRoutineEditorSettings(document, target.routineId).theme === target.themeId;
+      const sameTheme = getRoutineSettings(document, target.routineId).theme === target.themeId;
       const sameTarget = type === "updatePreferences" || type === "selectRoutine" ? sameTheme
         : type === "setMediaSelection" ? sameTheme && target.selectionBaseline === JSON.stringify(document.days?.[target.dateKey]?.[target.routineId]?.mediaSelectionByTheme ?? {})
           : sameTheme && target.progressBaseline === progressSignature(document, target);
@@ -163,7 +157,7 @@ export function createRoutineSettings({
     }
     if (result?.document?.revision === revision + 1) ownRevisions.set(revision, result.document.revision);
     if (activeErrorVersion === errorVersion) saveError = null;
-    if (!saveError && isVisible(target) && operation === statusVersion) note(`${MODE_LABEL[target.routineId]} 설정을 저장했습니다.`);
+    if (!saveError && isVisible(target) && operation === statusVersion) note(`${getRoutine(target.routineId).label} 설정을 저장했습니다.`);
     return result;
   }
 
@@ -212,7 +206,7 @@ export function createRoutineSettings({
       const image = dom.createElement("img");
       image.className = "routine-image-preview";
       image.alt = `${title} 미리보기`;
-      const reduceMotion = getRoutineEditorSettings(getDocument(), editorRoutineId).feedback?.reduceMotion
+      const reduceMotion = getRoutineSettings(getDocument(), editorRoutineId).feedback?.reduceMotion
         || dom.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
       if (reduceMotion) image.onload = () => {
         if (!image.isConnected) return;
@@ -240,7 +234,7 @@ export function createRoutineSettings({
     if (!isVisible(target)) return;
     releaseUrls();
     const document = getDocument();
-    const settings = getRoutineEditorSettings(document, target.routineId);
+    const settings = getRoutineSettings(document, target.routineId);
     const run = document.days?.[target.dateKey]?.[target.routineId];
     const grid = byId("media-pool-grid");
     const fixedGrid = byId("custom-image-grid");
@@ -248,8 +242,7 @@ export function createRoutineSettings({
     grid.replaceChildren();
     fixedGrid.replaceChildren();
     otherGrid?.replaceChildren();
-    const steps = routineStepIds(target.routineId).map((id, index) => ({ id, title:
-      target.routineId === "morning" ? assets.STEP_META[index].title : AFTER_TITLES[index] }));
+    const steps = getRoutine(target.routineId).steps;
     for (const step of steps) {
       const records = pool[step.id] || [];
       const selectedId = run?.mediaSelectionByTheme?.[target.themeId]?.[step.id];
@@ -354,7 +347,7 @@ export function createRoutineSettings({
   function fixedValue(document, target, actionImage) {
     return actionImage && target.routineId === "after_school"
       ? document.afterSchoolImagesByTheme?.[target.themeId]?.[target.stepId] ?? null
-      : getRoutineEditorSettings(document, target.routineId).customImages?.[target.stepId] ?? null;
+      : getRoutineSettings(document, target.routineId).customImages?.[target.stepId] ?? null;
   }
 
   async function writeFixed(target, value, actionImage) {
@@ -406,12 +399,13 @@ export function createRoutineSettings({
     if (destroyed) return;
     const target = capture();
     const document = getDocument();
-    const settings = getRoutineEditorSettings(document, editorRoutineId);
+    const settings = getRoutineSettings(document, editorRoutineId);
     const feedback = settings.feedback || {};
     const run = document.days?.[target.dateKey]?.[target.routineId];
+    const modeLabel = getRoutine(editorRoutineId).label;
     dialog.dataset.theme = settings.theme;
     dialog.dataset.editorRoutineId = editorRoutineId;
-    byId("routine-editor-title").textContent = `${MODE_LABEL[editorRoutineId]} 설정`;
+    byId("routine-editor-title").textContent = `${modeLabel} 설정`;
     for (const tab of tabs) {
       const selected = tab.dataset.editorRoutine === editorRoutineId;
       tab.setAttribute("aria-selected", String(selected));
@@ -436,10 +430,10 @@ export function createRoutineSettings({
     if (!fieldTickets.has("chk-sound")) byId("chk-sound").checked = settings.soundEnabled;
     if (!fieldTickets.has("chk-final-jingle")) byId("chk-final-jingle").checked = feedback.finalJingle;
     if (!fieldTickets.has("chk-reduce-motion")) byId("chk-reduce-motion").checked = feedback.reduceMotion;
-    byId("media-pool-theme-label").textContent = `${MODE_LABEL[editorRoutineId]} · 현재 테마: ${assets.THEMES[settings.theme].badge}`;
-    byId("routine-action-target").textContent = `대상: ${target.dateKey} (서울) · ${MODE_LABEL[editorRoutineId]}`;
-    byId("btn-parent-reset").textContent = `${MODE_LABEL[editorRoutineId]} 도장 초기화`;
-    byId("btn-parent-undo").textContent = `${MODE_LABEL[editorRoutineId]} 도장 취소`;
+    byId("media-pool-theme-label").textContent = `${modeLabel} · 현재 테마: ${assets.THEMES[settings.theme].badge}`;
+    byId("routine-action-target").textContent = `대상: ${target.dateKey} (서울) · ${modeLabel}`;
+    byId("btn-parent-reset").textContent = `${modeLabel} 도장 초기화`;
+    byId("btn-parent-undo").textContent = `${modeLabel} 도장 취소`;
     byId("btn-parent-undo").disabled = !run?.doneOrder?.length;
     byId("coat-actions").hidden = editorRoutineId !== "after_school";
     byId("btn-coat-skip").disabled = run?.steps?.outerwear_away === "done";
@@ -466,7 +460,7 @@ export function createRoutineSettings({
   }
 
   function saveForm(target = capture()) {
-    const current = getRoutineEditorSettings(getDocument(), target.routineId);
+    const current = getRoutineSettings(getDocument(), target.routineId);
     const preferencesPatch = {};
     const feedbackPatch = {};
     const fieldsById = { "input-child-name": "childName", ...(target.routineId === "morning"
@@ -497,7 +491,7 @@ export function createRoutineSettings({
       "chk-final-jingle": "finalJingle", "chk-reduce-motion": "reduceMotion" };
     const key = keys[id];
     const value = input.type === "checkbox" ? input.checked : input.value.trim()
-      || (key === "childName" ? "친구야" : key === "schoolLabel" ? "어린이집" : getRoutineEditorSettings(getDocument(), target.routineId)[key]);
+      || (key === "childName" ? "친구야" : key === "schoolLabel" ? "어린이집" : getRoutineSettings(getDocument(), target.routineId)[key]);
     const patch = ["finalJingle", "reduceMotion"].includes(key) ? { feedbackPatch: { [key]: value } }
       : { preferencesPatch: { [key]: value } };
     const ticket = ++fieldTicket;
@@ -562,7 +556,7 @@ export function createRoutineSettings({
     enqueue(async () => {
       const pool = await media.loadRoutineMedia(target);
       const document = getDocument();
-      const settings = getRoutineEditorSettings(document, target.routineId);
+      const settings = getRoutineSettings(document, target.routineId);
       const steps = routineStepIds(target.routineId);
       const fixed = (stepId) => target.routineId === "after_school"
         ? document.afterSchoolImagesByTheme?.[target.themeId]?.[stepId] || document.afterSchoolImages?.[stepId]
@@ -587,7 +581,7 @@ export function createRoutineSettings({
   for (const button of fields.querySelectorAll("[data-preview-sound]")) listen(button, "click", () => {
     const target = capture();
     enqueue(() => {
-      const settings = getRoutineEditorSettings(getDocument(), target.routineId);
+      const settings = getRoutineSettings(getDocument(), target.routineId);
       const run = getDocument().days?.[target.dateKey]?.[target.routineId];
       return onPreviewSound(button.dataset.previewSound, { ...target, settings, feedback: settings.feedback,
         doneCount: Object.values(run?.steps || {}).filter((value) => value === "done").length });

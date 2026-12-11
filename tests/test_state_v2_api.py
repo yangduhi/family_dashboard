@@ -16,7 +16,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 import pytest
 
-from app import state_v2
+from app import json_store, state_v2
 from app.server import build_parser, default_dashboard_state, default_state_v2_file, start_server
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -153,22 +153,52 @@ def test_conflict_serialized_and_utf8_body_limit(tmp_path, document):
         assert call(base)[1]["serverRevision"] == 2
 
 
-def test_write_failure_preserves_memory_disk_and_restart(tmp_path, document, monkeypatch):
+@pytest.mark.parametrize("version", [1, 2])
+def test_saved_json_preserves_format_and_utf8(tmp_path, document, version):
+    path = "/api/state" if version == 1 else "/api/v2/state"
+    payload = ({"childName": "합성 테스트"} if version == 1 else
+               {"expectedServerRevision": 0, "state": document})
     with serving(tmp_path) as base:
-        saved = call(base, payload={"expectedServerRevision": 0, "state": document})
-        original = (tmp_path / "v2.json").read_bytes()
+        status, saved = call(base, path, payload)
+        assert status == 200
+        assert call(base, path) == (200, saved)
+    encoded = (tmp_path / f"v{version}.json").read_bytes()
+    # Text mode translates line endings on Windows, as both original writers did.
+    assert encoded.decode("utf-8").replace("\r\n", "\n") == json.dumps(
+        saved, ensure_ascii=False, indent=2 if version == 1 else None)
+    expected_text = "합성 테스트" if version == 1 else "친구야"
+    assert expected_text.encode("utf-8") in encoded
+    assert not list(tmp_path.glob(f"v{version}.json.*.tmp"))
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_write_failure_preserves_memory_disk_and_restart(tmp_path, document, monkeypatch, version):
+    path = "/api/state" if version == 1 else "/api/v2/state"
+    payload = ({"childName": "합성 테스트"} if version == 1 else
+               {"expectedServerRevision": 0, "state": document})
+    changed = ({"childName": "변경 테스트"} if version == 1 else
+               {"expectedServerRevision": 1, "state": {**document, "revision": 8}})
+    state_file = tmp_path / f"v{version}.json"
+    unrelated_temp = state_file.with_suffix(".json.tmp")
+    unrelated_temp.write_bytes(b"another writer's temporary file")
+    with serving(tmp_path) as base:
+        saved = call(base, path, payload)
+        assert saved[0] == 200
+        original = state_file.read_bytes()
+        health = call(base, "/api/health")
         with monkeypatch.context() as patch:
             def fail_replace(*args):
                 raise OSError("synthetic private path must not escape")
-            patch.setattr(state_v2.os, "replace", fail_replace)
-            changed = {**document, "revision": 8}
-            assert call(base, payload={"expectedServerRevision": 1, "state": changed}) == (
-                500, {"ok": False, "error": "STATE_WRITE_FAILED"})
-            assert call(base) == saved
-        assert (tmp_path / "v2.json").read_bytes() == original
-        assert not list(tmp_path.glob("v2.json.*.tmp"))
+            patch.setattr(json_store.os, "replace", fail_replace)
+            error = "Unable to persist dashboard state" if version == 1 else "STATE_WRITE_FAILED"
+            assert call(base, path, changed) == (500, {"ok": False, "error": error})
+            assert call(base, path) == saved
+            assert call(base, "/api/health") == health
+        assert state_file.read_bytes() == original
+        assert not list(tmp_path.glob(f"v{version}.json.*.tmp"))
+        assert unrelated_temp.read_bytes() == b"another writer's temporary file"
     with serving(tmp_path) as base:
-        assert call(base) == saved
+        assert call(base, path) == saved
 
 
 @pytest.mark.parametrize("broken", [

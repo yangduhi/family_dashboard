@@ -1,6 +1,6 @@
 import { DAYCARE_SVG, FIXED_LOCATION, STEP_ILLUSTRATIONS, STEP_META, THEMES } from "./assets.js?release=v42";
 import { createStampAudio } from "./stamp-audio.js?release=v42";
-import { getImageMimeType } from "./media_store.js?release=v42";
+export { resolveUploadedImageMime } from "./media_store.js?release=v42";
 import { getRoutine } from "./routines.js?release=v42";
 import { getRoutineSettings, getRunView, migrateLegacyV1, seoulDateKey, validateStateV2 } from "./routine_state.js?release=v42";
 import { bootstrapDashboard, commitCommand, readState, readMirrorMeta, writeMirrorMeta, restoreInitialState, subscribeToState } from "./routine_store.js?release=v42";
@@ -112,45 +112,6 @@ export function normalizeDailyState(rawState, todayStr = formatDateISO()) {
     state.lastStampedDate = todayStr;
   }
   return state;
-}
-
-export function getActiveStepIndex(stepsCompleted) {
-  if (!Array.isArray(stepsCompleted)) return 0;
-  return stepsCompleted.findIndex((done) => !done);
-}
-
-export function getLastCompletedIndex(stepsCompleted) {
-  if (!Array.isArray(stepsCompleted)) return -1;
-  for (let i = stepsCompleted.length - 1; i >= 0; i -= 1) {
-    if (stepsCompleted[i]) return i;
-  }
-  return -1;
-}
-
-export function applyStamp(state, stepIndex, todayStr = formatDateISO()) {
-  const normalized = normalizeDailyState(state, todayStr);
-  const activeIdx = getActiveStepIndex(normalized.stepsCompleted);
-  if (activeIdx === -1 || stepIndex !== activeIdx) {
-    return normalized;
-  }
-  const nextSteps = [...normalized.stepsCompleted];
-  nextSteps[stepIndex] = true;
-  return {
-    ...normalized,
-    stepsCompleted: nextSteps,
-    lastStampedDate: todayStr,
-  };
-}
-
-export function undoLastStamp(state) {
-  const lastIdx = getLastCompletedIndex(state?.stepsCompleted);
-  if (lastIdx < 0) return state;
-  const nextSteps = [...state.stepsCompleted];
-  nextSteps[lastIdx] = false;
-  return {
-    ...state,
-    stepsCompleted: nextSteps,
-  };
 }
 
 function parseMinutesOfDay(hhmm) {
@@ -336,10 +297,6 @@ function setStampSlot(container, customStampUrl, themeMascotUrl, theme) {
 }
 
 
-export function resolveUploadedImageMime(file) {
-  return String(file?.type || getImageMimeType(file?.name) || "").toLowerCase();
-}
-
 function setupClockExpansion(face) {
   const home = document.getElementById("clock-home");
   const trigger = document.getElementById("clock-expand");
@@ -470,6 +427,7 @@ async function initDashboardApp() {
   let weatherPending;
   let weatherDay;
   let weatherTimeState;
+  let clockMinute;
   let editor;
   let mirror;
   let inputEpoch = 0;
@@ -525,8 +483,6 @@ async function initDashboardApp() {
     parentLockBtn: document.getElementById("parent-lock-btn"),
     parentHoldRing: document.getElementById("parent-hold-ring"),
     parentDialog: document.getElementById("parent-dialog"),
-    btnCloseDialog: document.getElementById("btn-close-dialog"),
-    btnSaveClose: document.getElementById("btn-save-close"),
     btnFullscreen: document.getElementById("btn-fullscreen"),
     saveStatusNote: document.getElementById("save-status-note"),
   };
@@ -802,10 +758,9 @@ async function initDashboardApp() {
     finally { childWritePending = false; }
   }
 
-  function renderClockAndCountdown() {
+  function renderClockAndCountdown(refreshLabels = false) {
     const now = new Date();
     const seoulDay = SEOUL_WEATHER_DATE.format(now);
-    afterSchoolPlay.update(context.routineId === "after_school", seoulDateKey(now));
     const timeState = [
       now.getUTCHours(), timely(weatherData?.fetchedAt, now, WEATHER_CACHE_MAX_MS),
       timely(weatherData?.tomorrowFetchedAt ?? weatherData?.fetchedAt, now, WEATHER_CACHE_MAX_MS),
@@ -821,13 +776,18 @@ async function initDashboardApp() {
       if (changed) { invalidateInput(); stampAudio.stop(); afterSchool.clearCompletionFeedback(); refreshWeather(); }
     }
 
+    els.clockFace.style.setProperty("--second-angle", `${now.getSeconds() * 6}deg`);
+    const minute = Math.floor(now.getTime() / 60_000);
+    if (!refreshLabels && minute === clockMinute) return;
+    clockMinute = minute;
+    afterSchoolPlay.update(context.routineId === "after_school", seoulDateKey(now));
+
     const h24 = now.getHours();
     const minutes = now.getMinutes();
     const timeLabel = formatKoreanTimeLabel(`${String(h24).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`);
     els.clockFace.setAttribute("aria-label", `현재 시각 ${timeLabel}`);
     els.clockFace.style.setProperty("--hour-angle", `${(h24 % 12) * 30 + minutes / 2}deg`);
     els.clockFace.style.setProperty("--minute-angle", `${minutes * 6}deg`);
-    els.clockFace.style.setProperty("--second-angle", `${now.getSeconds() * 6}deg`);
 
     const countdown = computeCountdown(now, state.prepStartTime, state.departureTime);
     els.countdownLabel.textContent = `${state.schoolLabel} 출발까지`;
@@ -1120,7 +1080,7 @@ async function initDashboardApp() {
     if (metaTheme) metaTheme.content = THEMES[state.theme].themeColor;
     els.cardsGrid.setAttribute("aria-label", routine.label + (context.routineId === "morning" ? " 준비 4단계" : " 정리 4단계"));
     afterSchool.applyRoutineShell({ context, view, themeId: state.theme, announce: true });
-    renderClockAndCountdown();
+    renderClockAndCountdown(true);
     renderWeather();
     if (context.routineId === "morning") renderProgress();
     else renderClockArtwork();
@@ -1320,7 +1280,7 @@ async function initDashboardApp() {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
       requestWakeLock();
-      renderClockAndCountdown();
+      renderClockAndCountdown(true);
     } else {
       stampAudio.stop();
       invalidateInput();

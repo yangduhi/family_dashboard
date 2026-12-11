@@ -5,10 +5,13 @@ import {
   normalizeRelPath, extractDisplayName, parseZipEntries, pickRandomFromPool, putMediaItems,
   MAX_ZIP_ENTRY_BYTES, matchNumberblocksThemes, CARBOT_THEME_RE,
 } from "./media_store.js?release=v42";
+import { AFTER_SCHOOL_STEP_IDS } from "./routines.js?release=v42";
+import { THEMES } from "./assets.js?release=v42";
+
+export { AFTER_SCHOOL_STEP_IDS };
 
 export const ROUTINE_MEDIA_DB_NAME = "family_dashboard_media_v2";
 export const ROUTINE_MEDIA_STORE = "mediaPool";
-export const AFTER_SCHOOL_STEP_IDS = Object.freeze(["shoes_away", "outerwear_away", "bag_away", "wash_hands"]);
 export const IMPORT_BATCH_MAX_BYTES = 16 * 1024 * 1024;
 export const IMPORT_BATCH_MAX_ITEMS = 4;
 
@@ -94,11 +97,12 @@ async function transaction(mode, apply) {
 
 export async function loadRoutineMedia(scope) {
   const steps = validateMediaScope(scope);
-  if (scope.routineId === "morning") return (await loadMediaPoolByTheme())[scope.themeId];
+  if (scope.routineId === "morning") return (await loadMediaPoolByTheme(scope.themeId))[scope.themeId];
   const buckets = Object.fromEntries(steps.map((step) => [step, []]));
   if (typeof indexedDB === "undefined") return buckets;
   const records = await transaction("readonly", (store, done) => {
-    const request = store.getAll();
+    const prefix = [scope.routineId, scope.themeId];
+    const request = store.index("byRoutineThemeStep").getAll(IDBKeyRange.bound(prefix, [...prefix, []]));
     request.onsuccess = () => done(request.result);
   });
   for (const item of records) {
@@ -162,7 +166,7 @@ export function resolveRoutineStepMedia({ document, routineId, themeId, stepId, 
   const fixed = themeFixed || commonFixed;
   const selected = pool.find((item) => item.id === selectedId && item.theme === themeId && item.step === stepId
     && (routineId === "morning" ? !item.routineId || item.routineId === "morning" : item.routineId === routineId));
-  if (selected && (["tayo", "numberblocks", "numberblocks610", "carbot"].includes(themeId) || !fixed)) {
+  if (selected && (THEMES[themeId]?.preferThemeMedia || !fixed)) {
     return { url: createObjectURL(selected.blob), source: "pool", recordId: selected.id };
   }
   if (fixed) return { url: fixed, source: themeFixed ? "theme-fixed" : "common-fixed", recordId: null };

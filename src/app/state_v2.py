@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import copy
 import json
-import os
-import tempfile
 import threading
 from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator, FormatChecker
+
+from .json_store import atomic_write_json
 
 MAX_BODY_BYTES = 5_000_000
 MAX_REVISION = 2**53 - 1
@@ -56,22 +56,6 @@ def validate_envelope(payload: Any) -> dict[str, Any]:
     return {"serverRevision": int(revision), "state": state}
 
 
-def _atomic_write_json(path: Path, envelope: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
-                                         prefix=path.name + ".", suffix=".tmp", delete=False) as stream:
-            temporary = Path(stream.name)
-            json.dump(envelope, stream, ensure_ascii=False, allow_nan=False)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
-
-
 class StateV2Store:
     def __init__(self, path: Path | None = None):
         self.path = path
@@ -107,7 +91,7 @@ class StateV2Store:
             candidate = {"serverRevision": previous + 1, "state": state}
             if self.path is not None:
                 try:
-                    _atomic_write_json(self.path, candidate)
+                    atomic_write_json(self.path, candidate)
                 except OSError as exc:
                     raise StateV2Error(500, "STATE_WRITE_FAILED") from exc
             self._envelope = candidate
