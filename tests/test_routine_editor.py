@@ -5,15 +5,17 @@ import io
 import re
 import zipfile
 
+import pytest
 from playwright.sync_api import expect
 
+from test_after_school_browser import browser_and_url  # noqa: F401
 from test_after_school_media import routine_page  # noqa: F401 - shared isolated browser fixture
 
 
 def setup_editor(page, *, child_mode="morning", day="2026-12-01"):
     page.evaluate("""async ({childMode,day}) => {
-      const state = await import('./routine_state.js?release=v42');
-      const settings = await import('./routine_settings.js?release=v42');
+      const state = await import('./routine_state.js?release=v43');
+      const settings = await import('./routine_settings.js?release=v43');
       window.doc = state.migrateLegacyV1(null,null,null,'2026-12-02');
       window.doc.days[day] ??= state.createDay();
       window.childContext = {routineId:childMode,dateKey:day};
@@ -34,6 +36,7 @@ def setup_editor(page, *, child_mode="morning", day="2026-12-01"):
         onPreviewSound:(kind,context)=>window.preview.push({kind,context}),
         getMirrorStatus:()=>({available:true,paused:true,serverRevision:3,error:'REVISION_CONFLICT'}),
         onRetryMirror:async()=>{window.mirrorRetries++;},
+        media:window.testEditorMedia,
       });
       await window.editor.open();
     }""", {"childMode": child_mode, "day": day})
@@ -85,7 +88,7 @@ def test_record_actions_mode_date_skip_reset_undo_and_feedback(routine_page):
     idle(page)
     expect(page.locator('#btn-coat-skip')).to_have_text('겉옷 다시 하기')
     page.evaluate("""async () => {
-      const s=await import('./routine_state.js?release=v42');
+      const s=await import('./routine_state.js?release=v43');
       for (const stepId of ['shoes_away','bag_away','wash_hands']) {
         const r=s.reduceRoutineCommand(doc,{context:childContext,expectedRevision:doc.revision,type:'complete',payload:{stepId}});
         r.document.revision=doc.revision+1; doc=r.document;
@@ -132,8 +135,8 @@ def test_late_fixed_file_captures_original_tab_theme_slot_and_conflict(routine_p
     setup_editor(page)
     page.evaluate("""async () => {
       editor.destroy();
-      const {createRoutineSettings}=await import('./routine_settings.js?release=v42');
-      const {reduceRoutineCommand}=await import('./routine_state.js?release=v42');
+      const {createRoutineSettings}=await import('./routine_settings.js?release=v43');
+      const {reduceRoutineCommand}=await import('./routine_state.js?release=v43');
       window.releaseFile=null;
       window.editor=createRoutineSettings({getDocument:()=>doc,getContext:()=>childContext,
         now:()=>new Date('2026-12-02T01:00:00Z'),
@@ -167,16 +170,16 @@ def test_late_fixed_file_captures_original_tab_theme_slot_and_conflict(routine_p
 
 def test_release_links_and_unique_editor_ids():
     html = (Path(__file__).resolve().parents[1] / 'web/index.html').read_text(encoding='utf-8')
-    assert 'content="v42"' in html
+    assert 'content="v43"' in html
     for link in re.findall(r'(?:src|href)="(\./[^"]+)"', html):
         if link == './manifest.json' or link.startswith('./api/'):
             assert '?' not in link
             continue
-        assert 'release=v42' in link, link
+        assert 'release=v43' in link, link
     ids = re.findall(r'\bid="([^"]+)"', html)
     assert len(ids) == len(set(ids))
-    assert './after_school.css?release=v42' in html
-    assert './routine_settings.css?release=v42' in html
+    assert './after_school.css?release=v43' in html
+    assert './routine_settings.css?release=v43' in html
 
 
 def test_sixteen_fixed_slots_real_upload_clear_and_reduced_preview(routine_page):
@@ -251,8 +254,8 @@ def test_other_tab_revision_is_not_automatically_reapplied(routine_page):
     setup_editor(page)
     page.evaluate("""async () => {
       editor.destroy();
-      const {createRoutineSettings}=await import('./routine_settings.js?release=v42');
-      const {reduceRoutineCommand}=await import('./routine_state.js?release=v42');
+      const {createRoutineSettings}=await import('./routine_settings.js?release=v43');
+      const {reduceRoutineCommand}=await import('./routine_state.js?release=v43');
       let external=true;
       window.editor=createRoutineSettings({getDocument:()=>doc,getContext:()=>childContext,
         now:()=>new Date('2026-12-02T01:00:00Z'),commit:async command=>{
@@ -374,3 +377,77 @@ def test_parent_actionable_targets_at_least_44px_both_modes(routine_page):
           });
         }""")
         assert undersized == []
+
+
+@pytest.mark.parametrize('mime,extension', [('image/gif', 'gif'), ('image/webp', 'webp'),
+                                           ('image/svg+xml', 'svg')])
+def test_fixed_upload_rejects_undecodable_image_bytes(routine_page, mime, extension):
+    assert routine_page.evaluate("""async ({mime,extension}) => {
+      const {readRoutineFixedImage}=await import('./routine_settings.js?release=v43');
+      try { await readRoutineFixedImage(new File(['not an image'],'bad.'+extension,{type:mime}),'step1');
+        return false; } catch { return true; }
+    }""", {'mime': mime, 'extension': extension})
+
+
+def test_late_media_render_cannot_replace_newer_pool_or_leak_urls(routine_page):
+    page = routine_page
+    page.evaluate("""async () => {
+      const media=await import('./routine_media.js?release=v43');
+      window.testEditorMedia={...media,loadRoutineMedia:async scope=>{
+        const pool=await media.loadRoutineMedia(scope);
+        if(window.holdMedia){window.holdMedia=false; await new Promise(resolve=>window.releaseMedia=resolve);}
+        return pool;
+      }};
+      window.createdUrls=[]; window.revokedUrls=[];
+      const create=URL.createObjectURL.bind(URL), revoke=URL.revokeObjectURL.bind(URL);
+      URL.createObjectURL=blob=>{const url=create(blob); createdUrls.push(url); return url;};
+      URL.revokeObjectURL=url=>{revokedUrls.push(url); revoke(url);};
+    }""")
+    setup_editor(page, day='2026-12-02')
+    page.evaluate('() => {window.holdMedia=true; window.oldRender=editor.render();}')
+    page.wait_for_function('!!window.releaseMedia')
+    page.evaluate("""async () => {
+      const media=await import('./routine_media.js?release=v43');
+      await media.putRoutineMedia({routineId:'morning',themeId:'babyshark',stepId:'step1',
+        items:[{relPath:'one.gif',blob:new Blob(['synthetic'],{type:'image/gif'})}]});
+      doc.days['2026-12-02'].morning.mediaSelectionByTheme.babyshark={step1:'babyshark:step1:one.gif'};
+      await editor.render(); releaseMedia(); await oldRender;
+    }""")
+    expect(page.locator('.media-pool-count').first).to_have_text('1개')
+    page.evaluate('editor.destroy()')
+    assert page.evaluate('createdUrls.length>0 && createdUrls.every(url=>revokedUrls.includes(url))')
+
+
+def test_partial_import_failure_refreshes_committed_pool_and_can_retry(routine_page):
+    page = routine_page
+    setup_editor(page, day='2026-12-02')
+    gif = base64.b64decode('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7')
+    page.locator('[data-pool-step="step1"]').set_input_files([
+        *[{'name': f'{i}.gif', 'mimeType': 'image/gif', 'buffer': gif} for i in range(4)],
+        {'name': 'bad.gif', 'mimeType': 'text/plain', 'buffer': b'bad'},
+    ])
+    idle(page)
+    expect(page.locator('.media-pool-count').first).to_have_text('4개')
+    expect(page.locator('#media-pool-status')).to_contain_text('4개 저장')
+    expect(page.locator('#save-status-note')).to_contain_text('지원하지 않는 이미지')
+    page.locator('[data-pool-step="step1"]').set_input_files(
+        {'name': 'retry.gif', 'mimeType': 'image/gif', 'buffer': gif})
+    idle(page)
+    expect(page.locator('.media-pool-count').first).to_have_text('5개')
+    page.locator('#btn-save-close').click()
+    expect(page.locator('#parent-dialog')).to_be_hidden()
+
+
+def test_reduced_preview_bounds_both_canvas_dimensions(routine_page):
+    page = routine_page
+    setup_editor(page, day='2026-12-02')
+    page.evaluate("""async () => {
+      const image=document.createElement('canvas'); image.width=1; image.height=2048;
+      doc.preferences.customImages.step1=image.toDataURL('image/png');
+      doc.feedback.reduceMotion=true;
+      await editor.render();
+    }""")
+    canvas = page.locator('[data-custom-card="step1"] canvas')
+    expect(canvas).to_have_count(1)
+    dimensions = canvas.evaluate('canvas=>[canvas.width,canvas.height]')
+    assert dimensions == [1, 512]

@@ -9,8 +9,13 @@ const date = (value) => {
   const parsed = new Date(value + "T00:00:00Z");
   return Number.isFinite(parsed.valueOf()) && parsed.toISOString().startsWith(value);
 };
-const stamp = (value) => typeof value === "string" && /T.*(?:Z|[+-]\d\d:\d\d)$/.test(value) && Number.isFinite(Date.parse(value));
-const nullableText = (value) => value === null || typeof value === "string";
+const stamp = (value) => typeof value === "string" &&
+  /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/i.test(value) &&
+  date(value.slice(0, 10)) && Number.isFinite(Date.parse(value));
+const text = (value, maximum, minimum = 1) => typeof value === "string" &&
+  [...value].length >= minimum && [...value].length <= maximum && (minimum === 0 || value.trim().length > 0);
+const nullableText = (value, maximum) => value === null || text(value, maximum);
+const reason = value => value === null || (typeof value === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(value));
 const calendarAudiences = {
   AGE_ONE: "만 1세 전용", INCLUDES_ONE: "만 1세 포함", SHARED: "전체 공통", OTHER: "다른 연령", UNCONFIRMED: "대상 미확인",
 };
@@ -56,34 +61,71 @@ const bulletinLists = {
   INFORMATION: "kidsnote-information-list",
 };
 function validBulletin(row) {
-  return row && Object.hasOwn(bulletinStatuses, row.status) && Object.hasOwn(bulletinLists, row.kind) &&
+  return hasOnlyKeys(row, ["kind", "status", "date", "sourceDate", "title", "detail"]) &&
+    Object.hasOwn(bulletinStatuses, row.status) && Object.hasOwn(bulletinLists, row.kind) &&
     (row.date === null || date(row.date)) && date(row.sourceDate) &&
-    typeof row.title === "string" && row.title.trim().length > 0 && row.title.length <= 160 &&
-    typeof row.detail === "string" && row.detail.length <= 400;
+    text(row.title, 160) && text(row.detail, 400, 0);
 }
 const blockers = new Set(["DAILY_LIVE_DISABLED", "RELEASE_APPROVAL_MISSING", "LOGIN_PROOF_MISSING",
   "SOURCE_PROOF_MISSING", "SOURCE_PROOF_UNVERIFIED", "DAILY_CHECK_FAILED"]);
 
 export function validateSupplies(data) {
-  if (!data || data.schemaVersion !== 1 || !date(data.targetDate) || !stamp(data.serverNow) ||
+  // These response fields belong to the private shell's injected, validated overlay.
+  const familyKeys = typeof validFamilyActionPayload === "function" ?
+    ["verifiedActions", "heldItems", "components", "classificationFingerprint", "decisionSchemaVersion"] : [];
+  if (!hasOnlyKeys(data, ["schemaVersion", "targetDate", "serverNow", "evaluatedAt", "checkedAt", "publishedAt",
+    "state", "deadlineState", "items", "reasonCode", "latestAttempt", "complete", "bulletins", "weekPreparations",
+    "monthlyCalendar", "nextMonthlyCalendar", "guardianConfirmation", "dailyAssessment", ...familyKeys]) ||
+      data.schemaVersion !== 1 || !date(data.targetDate) || !stamp(data.serverNow) ||
       kst.format(new Date(data.serverNow)) !== data.targetDate || !Object.hasOwn(states, data.state) ||
       !deadlines.has(data.deadlineState) || data.complete !== ready(data.state) ||
+      !stamp(data.evaluatedAt) || Date.parse(data.evaluatedAt) > Date.parse(data.serverNow) || !reason(data.reasonCode) ||
       ![data.checkedAt, data.publishedAt].every((value) => value === null || stamp(value)) ||
-      !Array.isArray(data.items)) return false;
+      !Array.isArray(data.items) || data.items.length > 200) return false;
   if (ready(data.state) && (!data.checkedAt || !data.publishedAt)) return false;
+  if ([data.checkedAt, data.publishedAt].some(value => value &&
+      (Date.parse(value) > Date.parse(data.serverNow) || (data.complete && kst.format(new Date(value)) !== data.targetDate))) ||
+      (data.checkedAt && data.publishedAt && Date.parse(data.checkedAt) > Date.parse(data.publishedAt))) return false;
+  if (data.latestAttempt !== null) {
+    const attempt = data.latestAttempt;
+    if (!hasOnlyKeys(attempt, ["status", "reasonCode", "startedAt", "finishedAt"]) ||
+        !["RUNNING", "SUCCEEDED", "FAILED"].includes(attempt.status) || !reason(attempt.reasonCode) ||
+        !stamp(attempt.startedAt) || Date.parse(attempt.startedAt) > Date.parse(data.serverNow) ||
+        !(attempt.finishedAt === null || stamp(attempt.finishedAt)) ||
+        (attempt.finishedAt && (Date.parse(attempt.finishedAt) < Date.parse(attempt.startedAt) ||
+          Date.parse(attempt.finishedAt) > Date.parse(data.serverNow)))) return false;
+  }
   if (data.state === "READY" ? data.items.length === 0 : data.state !== "NEEDS_REVIEW" && data.items.length > 0) return false;
-  if (data.guardianConfirmation !== undefined && (!data.guardianConfirmation ||
+  if (data.guardianConfirmation !== undefined && (!hasOnlyKeys(data.guardianConfirmation, ["source", "sourceDate"]) ||
       data.guardianConfirmation.source !== "GUARDIAN" || !date(data.guardianConfirmation.sourceDate) ||
-      data.guardianConfirmation.sourceDate > data.targetDate || data.complete || data.items.length)) return false;
-  if (data.dailyAssessment !== undefined && (!Array.isArray(data.dailyAssessment?.blockers) ||
-      !data.dailyAssessment.blockers.every(code=>blockers.has(code)))) return false;
+      data.guardianConfirmation.sourceDate > data.targetDate || !["NEEDS_REVIEW", "PENDING"].includes(data.state) || data.complete || data.items.length)) return false;
+  if (data.dailyAssessment !== undefined) {
+    const assessment = data.dailyAssessment;
+    const issueKeys = ["unread", "detailUnverified", "attachmentUnverified", "instructionsUnverified"];
+    if (!hasOnlyKeys(assessment, ["blockers", "documentIssues"]) || !Array.isArray(assessment.blockers) ||
+        !assessment.blockers.every(code => blockers.has(code)) || new Set(assessment.blockers).size !== assessment.blockers.length ||
+        !hasOnlyKeys(assessment.documentIssues, issueKeys) ||
+        !issueKeys.every(key => Number.isSafeInteger(assessment.documentIssues[key]) && assessment.documentIssues[key] >= 0) ||
+        (data.state === "EMPTY" && (assessment.blockers.length || issueKeys.some(key => assessment.documentIssues[key] > 0)))) return false;
+  }
   if (data.bulletins !== undefined && (!Array.isArray(data.bulletins) || data.bulletins.length > 20 ||
-      !data.bulletins.every(validBulletin))) return false;
+      !data.bulletins.every(row => validBulletin(row) && row.sourceDate <= data.targetDate))) return false;
   if (data.weekPreparations !== undefined && (!Array.isArray(data.weekPreparations) ||
-      !data.weekPreparations.every(row => validBulletin(row) && row.kind === "PREPARATION" && row.date))) return false;
-  return data.items.every((item) => item && typeof item.label === "string" && item.label.trim() &&
-    (nullableText(item.quantity) || (Number.isFinite(item.quantity) && item.quantity > 0)) &&
-    nullableText(item.condition) && item.applicableDate === data.targetDate &&
+      !data.weekPreparations.every(row => validBulletin(row) && row.kind === "PREPARATION" && row.date &&
+        row.sourceDate <= data.targetDate))) return false;
+  if (data.state === "EMPTY" || data.guardianConfirmation) {
+    const explicitToday = [...data.bulletins ?? [], ...data.weekPreparations ?? []].some(row =>
+      row.kind === "PREPARATION" && row.status === "VERIFIED" && row.date === data.targetDate &&
+      !row.detail.startsWith("예정 · 당일 재확인"));
+    const calendarToday = [data.monthlyCalendar, data.nextMonthlyCalendar].some((calendar, offset) =>
+      validateMonthlyCalendar(calendar, data.targetDate, offset) && calendar.events.some(event =>
+        includesAgeOne(event) && event.preparations?.some(item => item.dueDate === data.targetDate)));
+    if (explicitToday || calendarToday) return false;
+  }
+  return data.items.every((item) => hasOnlyKeys(item, ["label", "quantity", "condition", "applicableDate", "sourceType", "sourceDate", "sourceRef"]) &&
+    text(item.label, 200) &&
+    (nullableText(item.quantity, 80) || (Number.isFinite(item.quantity) && item.quantity > 0)) &&
+    nullableText(item.condition, 1000) && item.applicableDate === data.targetDate &&
     Object.hasOwn(sources, item.sourceType) && date(item.sourceDate) && item.sourceDate <= data.targetDate &&
     typeof item.sourceRef === "string" && /^src-[A-Za-z0-9_-]{1,110}$/.test(item.sourceRef));
 }
@@ -479,6 +521,9 @@ function start() {
     if (data) {
       dialogDate.dateTime = data.targetDate;
       dialogDate.textContent = fullDate.format(new Date(data.targetDate + "T00:00:00Z"));
+    } else {
+      dialogDate.removeAttribute("datetime");
+      dialogDate.textContent = "";
     }
     list.replaceChildren(...items.map((item) => renderRow(item.label, item.condition,
       `${sources[item.sourceType]} · ${item.sourceDate}`, item.quantity)));
@@ -530,7 +575,13 @@ function start() {
     const request = new AbortController();
     activeRequest = request;
     const startedAt = Date.now();
-    const timeout = setTimeout(() => request.abort(), 8000);
+    const timeout = setTimeout(() => {
+      if (activeRequest !== request) return;
+      request.abort();
+      onConnectionFailure();
+      activeRequest = null;
+      if (!suspended) pending = setTimeout(refresh, 30000);
+    }, 8000);
     let receivedResponse = false;
     try {
       const response = await fetch(endpoint, {
@@ -549,6 +600,11 @@ function start() {
         const data = await response.json();
         if (suspended || activeRequest !== request) return;
         if (!validateSupplies(data)) return update(null, "connect");
+        // A stale replica must not undo a newer correction or cancellation.
+        if (current && (Date.parse(data.evaluatedAt) < Date.parse(current.evaluatedAt) ||
+            (data.publishedAt && current.publishedAt && Date.parse(data.publishedAt) < Date.parse(current.publishedAt)))) {
+          return onConnectionFailure();
+        }
         const receivedAt = Date.now();
         const duration = receivedAt - startedAt;
         // Upper bound the server time to avoid accepting a result in flight across midnight.
@@ -562,6 +618,10 @@ function start() {
         observedClientTime = receivedAt;
         if (data.state === "AUTH_REQUIRED" || !validateMonthlyCalendar(data.monthlyCalendar, data.targetDate)) delete data.monthlyCalendar;
         if (data.state === "AUTH_REQUIRED" || !validateMonthlyCalendar(data.nextMonthlyCalendar, data.targetDate, 1)) delete data.nextMonthlyCalendar;
+        if (data.state === "AUTH_REQUIRED") {
+          delete data.bulletins;
+          delete data.weekPreparations;
+        }
         update(familySupplies(data), "result");
       }
     } catch {

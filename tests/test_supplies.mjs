@@ -74,3 +74,80 @@ test("rejects stale dates and misleading or invalid API results", () => {
     { state: "toString" },
   ]) assert.equal(validateSupplies({ ...ready, ...fields }), false, JSON.stringify(fields));
 });
+
+test("consumer enforces required evidence, bounded fields and private-field exclusions", () => {
+  for (const key of ["evaluatedAt", "reasonCode", "latestAttempt"]) {
+    const data = {...ready};
+    delete data[key];
+    assert.equal(validateSupplies(data), false, key);
+  }
+  for (const change of [
+    {rawBody: "synthetic-private-field"}, {evaluatedAt: "not-a-time"},
+    {reasonCode: "untrusted free text"}, {latestAttempt: {status: "FAILED"}},
+    {items: [{...ready.items[0], label: "x".repeat(201)}]},
+    {items: [{...ready.items[0], quantity: ""}]},
+    {items: [{...ready.items[0], condition: "x".repeat(1001)}]},
+    {items: [{...ready.items[0], childName: "synthetic-private-field"}]},
+    {dailyAssessment: {blockers: []}},
+  ]) assert.equal(validateSupplies({...ready, ...change}), false, JSON.stringify(Object.keys(change)));
+});
+
+test("completion requires same-day ordered evidence and real timestamp dates", () => {
+  for (const change of [
+    {checkedAt: "2026-11-19T20:27:00Z"}, {publishedAt: "2026-11-19T20:29:00Z"},
+    {checkedAt: "2026-11-20T23:00:00Z"}, {publishedAt: "2026-11-20T20:26:00Z"},
+    {evaluatedAt: "2026-11-20T23:00:00Z"},
+    {checkedAt: "2026-02-30T00:00:00Z"},
+  ]) assert.equal(validateSupplies({...ready, ...change}), false, JSON.stringify(change));
+});
+
+test("EMPTY cannot override unresolved evidence or explicit same-day preparations", () => {
+  const empty = {...ready, state: "EMPTY", items: []};
+  const row = {kind: "PREPARATION", status: "VERIFIED", date: ready.targetDate,
+    title: "합성 준비물", detail: "제출", sourceDate: ready.targetDate};
+  const issues = {unread: 0, detailUnverified: 0, attachmentUnverified: 0, instructionsUnverified: 0};
+  for (const change of [
+    {dailyAssessment: {blockers: ["SOURCE_PROOF_MISSING"], documentIssues: issues}},
+    {dailyAssessment: {blockers: [], documentIssues: {...issues, attachmentUnverified: 1}}},
+    {bulletins: [row]}, {weekPreparations: [row]},
+    {monthlyCalendar: {month: ready.targetDate.slice(0, 7), status: "AVAILABLE", events: [
+      {date: ready.targetDate, title: "합성 행사", audience: "AGE_ONE",
+        preparations: [{label: "합성 준비물", dueDate: ready.targetDate}]}]}},
+  ]) assert.equal(validateSupplies({...empty, ...change}), false);
+});
+
+test("guardian confirmation preserves its source date and cannot hide verified instructions", () => {
+  const guardian = {...ready, state: "NEEDS_REVIEW", complete: false, items: [],
+    guardianConfirmation: {source: "GUARDIAN", sourceDate: ready.targetDate}};
+  assert.equal(validateSupplies(guardian), true);
+  assert.equal(validateSupplies({...guardian, guardianConfirmation: {source: "GUARDIAN", sourceDate: "2026-11-20"}}), true);
+  assert.equal(validateSupplies({...guardian, guardianConfirmation: {source: "GUARDIAN", sourceDate: "2026-11-22"}}), false);
+  assert.equal(validateSupplies({...guardian, state: "PENDING"}), true);
+  assert.equal(validateSupplies({...guardian, state: "AUTH_REQUIRED"}), false);
+  assert.equal(validateSupplies({...guardian, weekPreparations: [{kind: "PREPARATION", status: "VERIFIED",
+    date: ready.targetDate, title: "합성 품목", detail: "", sourceDate: ready.targetDate}]}), false);
+});
+
+test("future source dates and private bulletin fields are rejected", () => {
+  const row = {kind: "INFORMATION", status: "VERIFIED", date: "2026-11-23", title: "합성 안내",
+    detail: "", sourceDate: ready.targetDate};
+  assert.equal(validateSupplies({...ready, bulletins: [{...row, sourceDate: "2026-11-22"}]}), false);
+  assert.equal(validateSupplies({...ready, bulletins: [{...row, rawText: "synthetic-private-field"}]}), false);
+});
+
+test("private decision fields require the injected overlay and its validator", async () => {
+  const payload = {...ready, decisionSchemaVersion: 2, verifiedActions: [], heldItems: [],
+    components: {supplies: {status: "VERIFIED", complete: true}}, classificationFingerprint: "a".repeat(64)};
+  assert.equal(validateSupplies(payload), false);
+  const source = readFileSync(new URL("../web/supplies.js", import.meta.url), "utf8");
+  // A minimal injected validator isolates the optional hook from the public consumer.
+  const validator = `function validFamilyActionPayload(data) {
+    return data.decisionSchemaVersion === 2 && Array.isArray(data.verifiedActions) && data.verifiedActions.length === 0;
+  }\n`;
+  const injected = source.replace("  return data.items.every(",
+    "  if (!validFamilyActionPayload(data)) return false;\n  return data.items.every(");
+  const overlay = await import("data:text/javascript;base64," + Buffer.from(validator + injected).toString("base64"));
+  assert.equal(overlay.validateSupplies(payload), true);
+  assert.equal(overlay.validateSupplies({...payload, verifiedActions: [{}]}), false);
+  assert.equal(overlay.validateSupplies({...payload, rawBody: "synthetic-private-field"}), false);
+});

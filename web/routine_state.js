@@ -1,5 +1,5 @@
-import { FIXED_LOCATION } from "./assets.js?release=v42";
-import { AFTER_SCHOOL_STEP_IDS, MORNING_STEP_IDS, ROUTINE_IDS, THEME_IDS, getRoutine } from "./routines.js?release=v42";
+import { FIXED_LOCATION } from "./assets.js?release=v43";
+import { AFTER_SCHOOL_STEP_IDS, MORNING_STEP_IDS, ROUTINE_IDS, THEME_IDS, getRoutine } from "./routines.js?release=v43";
 
 const PREFERENCE_KEYS = ["theme", "childName", "schoolLabel", "departureTime", "prepStartTime",
   "location", "soundEnabled", "ttsEnabled", "customImages"];
@@ -48,6 +48,10 @@ export function seoulDateKey(now = new Date()) {
 function image(value, dataOnly = false) {
   return value === null || (typeof value === "string" && value.length <= 2_000_000
     && (!dataOnly || IMAGE_PATTERN.test(value)));
+}
+// Legacy customImages may contain arbitrary strings. Preserve the source but never fetch them.
+export function storedImageUrl(value) {
+  return image(value, true) ? value : null;
 }
 function imageMap(value, allowed, required = [], dataOnly = false, code) {
   keys(value, allowed, required, code);
@@ -143,7 +147,10 @@ export function getRunView(document, context) {
   validateContext(context);
   const run = document.days[context.dateKey]?.[context.routineId];
   check(run, "INVALID_COMMAND");
-  const ids = getRoutine(context.routineId).steps.map((step) => step.id);
+  return runView(run, context.routineId);
+}
+function runView(run, routineId) {
+  const ids = getRoutine(routineId).steps.map((step) => step.id);
   const doneCount = ids.filter((id) => run.steps[id] === "done").length;
   const skippedCount = ids.filter((id) => run.steps[id] === "skipped").length;
   return {
@@ -177,14 +184,14 @@ export function reduceRoutineCommand(document, command, today) {
     }
     check(Object.hasOwn(next.days, context.dateKey), code);
     const run = next.days[context.dateKey][context.routineId];
-    const view = getRunView(next, context);
+    const view = runView(run, context.routineId);
     if (type === "complete") {
       keys(payload, ["stepId"], undefined, code);
       check(view.activeStepId !== null && payload.stepId === view.activeStepId, code);
       run.steps[payload.stepId] = "done";
       run.doneOrder.push(payload.stepId);
       effects.stampStepId = payload.stepId;
-      if (getRunView(next, context).isComplete) {
+      if (runView(run, context.routineId).isComplete) {
         effects.completionStepIds = getRoutine(context.routineId).steps.map((step) => step.id).filter((id) => run.steps[id] === "done");
         effects.playFinale = !run.finaleClaimed;
         run.finaleClaimed = true;

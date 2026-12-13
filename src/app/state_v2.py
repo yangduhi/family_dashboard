@@ -10,7 +10,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator, FormatChecker
 
-from .json_store import atomic_write_json
+from .json_store import atomic_write_json, decode_json
 
 MAX_BODY_BYTES = 5_000_000
 MAX_REVISION = 2**53 - 1
@@ -37,7 +37,7 @@ def validate_state_v2(state: Any) -> dict[str, Any]:
         raise StateV2Error(400, "INVALID_STATE")
     # JSON's numeric type excludes the Python decoder's NaN/Infinity extension.
     try:
-        json.dumps(state, allow_nan=False)
+        json.dumps(state, ensure_ascii=False, allow_nan=False).encode("utf-8")
     except (ValueError, TypeError, OverflowError) as exc:
         raise StateV2Error(400, "INVALID_STATE") from exc
     return copy.deepcopy(state)
@@ -64,7 +64,7 @@ class StateV2Store:
         self._read_failed = False
         if path is not None:
             try:
-                self._envelope = validate_envelope(json.loads(path.read_text(encoding="utf-8")))
+                self._envelope = validate_envelope(decode_json(path.read_text(encoding="utf-8")))
             except FileNotFoundError:
                 pass
             except (OSError, UnicodeError, ValueError, StateV2Error, RecursionError):

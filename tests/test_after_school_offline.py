@@ -108,14 +108,15 @@ def _screenshot(page, directory, name):
         page.screenshot(path=str(directory / (name + ".png")), animations="disabled")
 
 
-@pytest.mark.parametrize("failed_path", ["/after_school_play.js", "/audio/ready-3.wav"], ids=["new-module", "three-stamp-audio"])
+@pytest.mark.parametrize("failed_path", ["/after_school_play.js", "/audio/ready-3.wav", "/word-pictures.png"],
+                         ids=["new-module", "three-stamp-audio", "cache-write-failure"])
 def test_required_new_asset_retry_and_both_modes_after_browser_restart(tmp_path, failed_path):
     new = Path(os.environ.get("FAMILY_DASHBOARD_NEW_WEB", ROOT / "web"))
     old = Path(os.environ["FAMILY_DASHBOARD_OLD_WEB"]) if os.environ.get("FAMILY_DASHBOARD_OLD_WEB") else None
     version = _release(new)
     old_version = _release(old) if old else None
     evidence = Path(os.environ["FAMILY_DASHBOARD_UPGRADE_DIR"]) if os.environ.get("FAMILY_DASHBOARD_UPGRADE_DIR") else None
-    label = "module" if failed_path.endswith(".js") else "audio"
+    label = {".js": "module", ".wav": "audio", ".png": "cache-write"}[Path(failed_path).suffix]
     if evidence:
         evidence.mkdir(parents=True, exist_ok=True)
     report = {"scenario": label, "prestate": "real-released-shell" if old else "fresh-install-ci",
@@ -137,7 +138,20 @@ def test_required_new_asset_retry_and_both_modes_after_browser_restart(tmp_path,
         def do_GET(self):
             location = urlsplit(self.path)
             requests.append(location.path)
-            if deployment["fault"] and location.path == failed_path and location.query == "release=" + version:
+            if deployment["fault"] and location.path == failed_path:
+                if label == "cache-write" and location.query == "release=" + version:
+                    # A valid response which Cache.put must reject even after all downloads succeed.
+                    body = (new / failed_path[1:]).read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Vary", "*")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    failed.set()
+                    return
+                if location.query != "release=" + version:
+                    return super().do_GET()
                 failed.set()
                 self.send_response(503)
                 self.end_headers()
@@ -217,15 +231,27 @@ def test_required_new_asset_retry_and_both_modes_after_browser_restart(tmp_path,
             report["checks"]["legacy_prestate_survives_browser_restart"] = True
             old_inventory = _cache_inventory(page)
             deployment.update(web=new, fault=True)
-            if old:
-                page.evaluate("async () => (await navigator.serviceWorker.ready).update()")
-            else:
-                page.evaluate("async () => navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'})")
-            assert failed.wait(10), "Required new asset was not requested during install"
-            page.wait_for_function("""async () => {
-              const r = await navigator.serviceWorker.getRegistration();
-              return !r || (!r.installing && !r.waiting);
+            # Wait for the worker itself. A failed first install can briefly expose
+            # a registration without an active script, which cannot be updated.
+            page.evaluate("""async () => {
+              const r = navigator.serviceWorker.controller
+                ? await (await navigator.serviceWorker.ready).update()
+                : await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
+              const worker = r.installing;
+              if (!worker) return;
+              await new Promise((resolve,reject) => {
+                const timer = setTimeout(() => reject(Error('Install did not settle')), 15000);
+                function changed() {
+                  if (!['redundant','activated'].includes(worker.state)) return;
+                  clearTimeout(timer);
+                  worker.removeEventListener('statechange', changed);
+                  resolve();
+                }
+                worker.addEventListener('statechange', changed);
+                changed();
+              });
             }""")
+            assert failed.is_set(), "Required new asset was not requested during install"
             assert not any(name.endswith(":" + version) for name in _cache_inventory(page))
             if old:
                 assert _worker_release(page) == old_version
@@ -238,7 +264,7 @@ def test_required_new_asset_retry_and_both_modes_after_browser_restart(tmp_path,
             deployment["fault"] = False
             page.evaluate("""async () => {
               const r = await navigator.serviceWorker.getRegistration();
-              if (r) await r.update();
+              if (r?.active) await r.update();
               else await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
             }""")
             page.wait_for_function("""async version => {
@@ -284,7 +310,7 @@ def test_required_new_asset_retry_and_both_modes_after_browser_restart(tmp_path,
                 path = urlsplit(item["url"]).path
                 source = new / ("index.html" if path == "/" else path.lstrip("/"))
                 assert item["sha256"] == hashlib.sha256(source.read_bytes()).hexdigest(), path
-                if source.suffix in {".js", ".css", ".svg", ".wav", ".woff2"}:
+                if source.suffix in {".js", ".css", ".svg", ".wav", ".woff2"} or source.name == "word-pictures.png":
                     assert urlsplit(item["url"]).query == "release=" + version
             report["checks"]["html_worker_cache_asset_hashes_agree"] = True
             report["cached_asset_count"] = len(current)
@@ -319,8 +345,9 @@ def test_required_new_asset_retry_and_both_modes_after_browser_restart(tmp_path,
             # Request synthetic API payloads while controlled, and prove SW does not cache them.
             private_before = len([p for p in requests if p.startswith("/api/supplies/")])
             assert private_before == 0
-            page.evaluate("""async () => {for(const path of ['api/state','api/state/v2','api/supplies/today'])
+            page.evaluate("""async () => {for(const path of ['api/state','api/v2/state','api/supplies/today','api/supplies/login'])
               await fetch(path,{cache:'no-store'});} """)
+            assert {"/api/state", "/api/v2/state", "/api/supplies/today", "/api/supplies/login"} <= set(requests)
             assert all("/api/" not in item["url"] for values in _cache_inventory(page).values() for item in values)
             report["checks"]["public_shell_no_private_requests_and_no_api_cache"] = True
             assert not errors, errors

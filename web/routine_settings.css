@@ -26,6 +26,12 @@
 .routine-image-preview { display: block; inline-size: 100%; block-size: 96px; object-fit: contain; }
 .routine-file-input { position: absolute; inline-size: 1px; block-size: 1px; opacity: 0; }
 #parent-dialog .upload-file-label input { display: block; position: absolute; inline-size: 1px; block-size: 1px; opacity: 0; }
+#parent-dialog :is(.upload-file-label, .upload-btn-label) { position: relative; }
+#parent-dialog :is(.upload-file-label, .upload-btn-label) input[type="file"] {
+  inset-block-start: 50%;
+  inset-inline-start: 50%;
+  scroll-margin-block: 24px;
+}
 .upload-file-label:focus-within, .upload-btn-label:focus-within { outline: 3px solid currentColor; outline-offset: 2px; }
 #parent-dialog .dialog-foot { flex-wrap: wrap; }
 #parent-dialog #save-status-note { flex: 1 1 220px; }

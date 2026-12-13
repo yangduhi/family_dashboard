@@ -2,7 +2,7 @@
  * Tablet-local IndexedDB media pool, zero-dep ZIP slice parser, and session random picker.
  * Works in both browser ES modules and Node.js unit tests (pure functions).
  */
-import { MORNING_STEP_IDS, THEME_IDS } from "./routines.js?release=v42";
+import { MORNING_STEP_IDS, THEME_IDS } from "./routines.js?release=v43";
 
 export const MEDIA_DB_NAME = "family_dashboard_media_v1";
 export const MEDIA_DB_VERSION = 1;
@@ -149,11 +149,14 @@ export function crc32(bytes) {
 }
 
 async function readByteRange(source, start, end) {
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start
+    || end > getSourceLength(source)) throw new Error("ZIP 데이터 범위가 잘못되었습니다.");
   if (source instanceof Uint8Array) {
     return source.subarray(start, end);
   }
   if (source && typeof source.slice === "function") {
     const buf = await source.slice(start, end).arrayBuffer();
+    if (buf.byteLength !== end - start) throw new Error("ZIP 데이터를 끝까지 읽지 못했습니다.");
     return new Uint8Array(buf);
   }
   throw new Error("지원하지 않는 ZIP 입력 형식입니다.");
@@ -161,7 +164,7 @@ async function readByteRange(source, start, end) {
 
 function getSourceLength(source) {
   if (source instanceof Uint8Array) return source.byteLength;
-  if (source && typeof source.size === "number") return source.size;
+  if (source && Number.isSafeInteger(source.size) && source.size >= 0) return source.size;
   throw new Error("ZIP 크기를 확인할 수 없습니다.");
 }
 
@@ -174,13 +177,30 @@ function decodeZipFilename(nameBytes, flags) {
   }
 }
 
-async function inflateDeflateRaw(compressedBytes) {
+async function inflateDeflateRaw(compressedBytes, expectedSize) {
   if (typeof DecompressionStream === "undefined") {
     throw new Error("이 브라우저는 ZIP 압축 해제를 지원하지 않습니다.");
   }
   const stream = new Blob([compressedBytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-  const buf = await new Response(stream).arrayBuffer();
-  return new Uint8Array(buf);
+  const reader = stream.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > expectedSize || size > MAX_ZIP_ENTRY_BYTES) {
+        await reader.cancel();
+        throw new Error("ZIP 해제 크기 제한을 초과했습니다.");
+      }
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock(); }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  return bytes;
 }
 
 /**
@@ -266,10 +286,10 @@ export async function* parseZipEntries(source, options = {}) {
     if (method !== 0 && method !== 8) {
       throw new Error(`지원하지 않는 ZIP 압축 방식(method=${method}): ${entryPath}`);
     }
-    if (uncompressedSize > MAX_ZIP_ENTRY_BYTES) {
+    if (uncompressedSize > MAX_ZIP_ENTRY_BYTES || compressedSize > MAX_ZIP_ENTRY_BYTES + 65536) {
       throw new Error(`파일이 너무 큽니다(최대 50MB): ${entryPath}`);
     }
-    if (localHeaderOffset + 30 > totalLen) {
+    if (localHeaderOffset + 30 > cdOffset) {
       throw new Error(`손상된 ZIP 로컬 헤더 오프셋: ${entryPath}`);
     }
 
@@ -280,16 +300,29 @@ export async function* parseZipEntries(source, options = {}) {
     }
     const lfhNameLen = lfhView.getUint16(26, true);
     const lfhExtraLen = lfhView.getUint16(28, true);
+    if (lfhView.getUint16(6, true) !== flags || lfhView.getUint16(8, true) !== method || lfhNameLen !== nameLen) {
+      throw new Error(`ZIP 로컬 헤더 불일치: ${entryPath}`);
+    }
+    for (const [offset, expected] of [[14, expectedCrc], [18, compressedSize], [22, uncompressedSize]]) {
+      const actual = lfhView.getUint32(offset, true);
+      if (actual !== expected && !((flags & 0x0008) !== 0 && actual === 0)) {
+        throw new Error(`ZIP 로컬 크기 또는 CRC 불일치: ${entryPath}`);
+      }
+    }
     const dataStart = localHeaderOffset + 30 + lfhNameLen + lfhExtraLen;
     const dataEnd = dataStart + compressedSize;
-    if (dataEnd > totalLen) {
+    if (dataEnd > cdOffset) {
       throw new Error(`ZIP 압축 데이터 범위 초과: ${entryPath}`);
+    }
+    const localName = await readByteRange(source, localHeaderOffset + 30, localHeaderOffset + 30 + lfhNameLen);
+    if (localName.some((byte, index) => byte !== cdBytes[nameStart + index])) {
+      throw new Error(`ZIP 로컬 파일 이름 불일치: ${entryPath}`);
     }
 
     const compressedBytes = await readByteRange(source, dataStart, dataEnd);
     const bytes = method === 0
       ? (source instanceof Uint8Array ? compressedBytes.slice() : compressedBytes)
-      : await inflateDeflateRaw(compressedBytes);
+      : await inflateDeflateRaw(compressedBytes, uncompressedSize);
 
     if (bytes.byteLength !== uncompressedSize) {
       throw new Error(`ZIP 해제 크기 불일치: ${entryPath}`);
@@ -300,6 +333,7 @@ export async function* parseZipEntries(source, options = {}) {
 
     yield { path: entryPath, bytes };
   }
+  if (cursor !== cdBytes.length) throw new Error("ZIP 중앙 디렉터리 항목 수가 일치하지 않습니다.");
 }
 
 export function pickRandomFromPool(items, rng = Math.random, excludeId = null) {
@@ -328,6 +362,7 @@ export function openMediaDb() {
   }
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(MEDIA_DB_NAME, MEDIA_DB_VERSION);
+    let blocked = false;
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(MEDIA_STORE_NAME)) {
@@ -335,8 +370,16 @@ export function openMediaDb() {
         store.createIndex("byThemeStep", ["theme", "step"], { unique: false });
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      if (blocked) { req.result.close(); return; }
+      req.result.onversionchange = () => req.result.close();
+      resolve(req.result);
+    };
     req.onerror = () => reject(req.error || new Error("IndexedDB 열기에 실패했습니다."));
+    req.onblocked = () => {
+      blocked = true;
+      reject(new Error("다른 탭에서 미디어 저장소를 사용하고 있습니다."));
+    };
   });
 }
 
@@ -359,7 +402,10 @@ export async function putMediaItems(items) {
       const tx = db.transaction(MEDIA_STORE_NAME, "readwrite");
       const store = tx.objectStore(MEDIA_STORE_NAME);
       const now = Date.now();
-      items.forEach((item) => {
+      tx.oncomplete = () => resolve(items.length);
+      tx.onerror = () => reject(tx.error || new Error("미디어 저장에 실패했습니다."));
+      tx.onabort = () => reject(tx.error || new Error("미디어 저장 트랜잭션이 중단되었습니다."));
+      try { items.forEach((item) => {
         store.put({
           id: item.id,
           theme: item.theme,
@@ -371,10 +417,7 @@ export async function putMediaItems(items) {
           blob: item.blob,
           addedAt: item.addedAt ?? now,
         });
-      });
-      tx.oncomplete = () => resolve(items.length);
-      tx.onerror = () => reject(tx.error || new Error("미디어 저장에 실패했습니다."));
-      tx.onabort = () => reject(tx.error || new Error("미디어 저장 트랜잭션이 중단되었습니다."));
+      }); } catch (error) { tx.abort(); reject(error); }
     });
   } finally {
     db.close();
@@ -423,6 +466,7 @@ export async function clearMediaBySlot(theme, step) {
       };
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error || new Error("슬롯 비우기에 실패했습니다."));
+      tx.onabort = () => reject(tx.error || new Error("슬롯 비우기가 중단되었습니다."));
     });
   } finally {
     db.close();
@@ -435,7 +479,7 @@ export async function clearMediaByTheme(theme) {
     await new Promise((resolve, reject) => {
       const tx = db.transaction(MEDIA_STORE_NAME, "readwrite");
       const store = tx.objectStore(MEDIA_STORE_NAME);
-      const req = store.openCursor();
+      const req = store.index("byThemeStep").openCursor(IDBKeyRange.bound([theme], [theme, []]));
       req.onsuccess = () => {
         const cursor = req.result;
         if (cursor) {
@@ -447,6 +491,7 @@ export async function clearMediaByTheme(theme) {
       };
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error || new Error("테마 풀 비우기에 실패했습니다."));
+      tx.onabort = () => reject(tx.error || new Error("테마 풀 비우기가 중단되었습니다."));
     });
   } finally {
     db.close();

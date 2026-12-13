@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 import pytest
 from playwright.sync_api import expect, sync_playwright
 
-from app.server import start_server
+from app.server import DashboardHTTPServer, start_server
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -116,6 +116,8 @@ def test_calendar_six_week_month_fits_in_one_screen(tmp_path):
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
             payload = {**fixture, "targetDate": "2027-01-01", "serverNow": "2026-12-31T15:01:00Z",
+                       "checkedAt": "2026-12-31T15:00:00Z", "publishedAt": "2026-12-31T15:00:30Z",
+                       "evaluatedAt": "2026-12-31T15:01:00Z",
                        "state": "EMPTY", "items": [], "monthlyCalendar": january,
                        "nextMonthlyCalendar": {"month": "2027-02", "status": "AVAILABLE", "events": [
                            {"date": "2027-02-01", "title": "다음 달 행사", "audience": "SHARED"}]}}
@@ -804,6 +806,8 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             monday = "2026-11-23"
             page.clock.set_system_time(datetime(2026, 11, 22, 22, tzinfo=timezone.utc))
             response.update(status=200, json={**fixture, "targetDate": monday, "serverNow": "2026-11-22T22:00:00Z",
+                                              "checkedAt": "2026-11-22T20:27:00Z", "publishedAt": "2026-11-22T20:29:00Z",
+                                              "evaluatedAt": "2026-11-22T22:00:00Z",
                                               "items": [{**fixture["items"][0], "applicableDate": monday, "label": "물통"}]})
             page.clock.fast_forward(31000)
             expect(status).to_contain_text("전체 1개")
@@ -973,6 +977,8 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
 
             next_item = {**fixture["items"][0], "label": "물통", "applicableDate": "2026-11-22"}
             response.update(json={**fixture, "serverNow": "2026-11-21T15:00:35Z",
+                                  "checkedAt": "2026-11-21T15:00:10Z", "publishedAt": "2026-11-21T15:00:20Z",
+                                  "evaluatedAt": "2026-11-21T15:00:35Z",
                                   "targetDate": "2026-11-22", "items": [next_item]})
             boundary.clock.fast_forward(31000)
             expect(boundary.locator("#supplies-list li")).to_have_count(1)
@@ -1033,7 +1039,7 @@ def test_future_empty_supply_days_wait_for_review_without_restoring_items(tmp_pa
     fixture = json.loads((ROOT / "tests/fixtures/supplies-today.json").read_text(encoding="utf-8"))
     sunday = {**fixture, "targetDate": "2026-11-29", "serverNow": "2026-11-28T22:00:00Z",
               "items": [], "state": "NEEDS_REVIEW", "complete": False, "deadlineState": "MISSED",
-              "reasonCode": "SOURCE_INCOMPLETE", "weekPreparations": []}
+              "reasonCode": "SOURCE_INCOMPLETE", "weekPreparations": [], "checkedAt": None, "publishedAt": None}
     shell = tmp_path / "web"
     shutil.copytree(ROOT / "web", shell)
     html = shell / "index.html"
@@ -1086,6 +1092,8 @@ def test_future_empty_supply_days_wait_for_review_without_restoring_items(tmp_pa
                                              ("PENDING", False, None), ("AUTH_REQUIRED", False, "SESSION_EXPIRED")]:
                 item = {**fixture["items"][0], "applicableDate": sunday["targetDate"]}
                 refresh({**sunday, "state": state, "complete": complete, "reasonCode": reason,
+                         "checkedAt": "2026-11-28T20:27:00Z" if complete else None,
+                         "publishedAt": "2026-11-28T20:29:00Z" if complete else None,
                          "deadlineState": "PENDING" if state == "PENDING" else "MISSED",
                          "items": [item] if state == "READY" else []})
                 expect(labels).to_have_text(["등록된 안내 없음"] * 5)
@@ -1193,6 +1201,7 @@ def test_installed_family_profile_updates_without_mixing_shell_files(tmp_path):
     release = {"directory": "test-old", "fault": False, "auth_expired": False}
     failed_asset = threading.Event()
     fixture = (ROOT / "tests/fixtures/supplies-today.json").read_bytes()
+    shell_types = {}
 
     class ReleaseHandler(SimpleHTTPRequestHandler):
         extensions_map = {**SimpleHTTPRequestHandler.extensions_map,
@@ -1204,6 +1213,11 @@ def test_installed_family_profile_updates_without_mixing_shell_files(tmp_path):
 
         def log_message(self, *args):
             pass
+
+        def send_header(self, keyword, value):
+            if keyword.lower() == "content-type":
+                shell_types[self.path] = value
+            super().send_header(keyword, value)
 
         def do_GET(self):
             location = urlsplit(self.path)
@@ -1233,7 +1247,7 @@ def test_installed_family_profile_updates_without_mixing_shell_files(tmp_path):
                 return
             super().do_GET()
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), ReleaseHandler)
+    server = DashboardHTTPServer(("127.0.0.1", 0), ReleaseHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     origin = f"http://127.0.0.1:{server.server_port}/"
@@ -1249,7 +1263,10 @@ def test_installed_family_profile_updates_without_mixing_shell_files(tmp_path):
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(origin)
-            page.wait_for_function("navigator.serviceWorker.controller")
+            try:
+                page.wait_for_function("navigator.serviceWorker.controller")
+            except Exception as error:
+                raise AssertionError(f"Synthetic shell installation: {shell_types}; page errors: {errors}") from error
             expect(page.locator("#supplies-button")).to_be_enabled()
             page.evaluate("""async () => {
               const stateKey = 'family_dashboard_state_v1';

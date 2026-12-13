@@ -2,7 +2,7 @@
 
 2026-12-01 KST 설계를 기준으로 한 R6 구현 계약이다. 네 테마·카드 중심 진행·모드별 독립 설정·서울 내일 예보를 포함한다. 설계 작업 식별자는 `TASK-AFTER-SCHOOL-DESIGN`, 구현 작업 식별자는 `TASK-AFTER-SCHOOL-FOUR-STEPS`다. [FEAT-004 §2~10](../features/FEAT-004-after-school-routine.md)과 이 문서 §11~14를 함께 사용한다. 원문은 같은 날짜의 「패밀리대시보드 하원 4단계 — 상세 설계 및 Codex 구현 지시서」 R3다.
 
-R6 UI·상태 저장·미디어·내일 예보·로컬 v2 API를 기반으로 현행 셸 계약은 `v28`이다. 하원 카드 전체의 T 전용 자료와 공통 DOM·렌더러 정책은 FEAT-004 §3.5를 따른다. 등원 화면·자료는 유지한다. [§13.3](#133-r6-구현과-재현-검증)은 재현 가능한 시험과 실행 근거 연결을 정의한다. 계약 변경만으로 구현·배포 완료를 확정하지 않는다. 최신 실행 결과·정확한 시험 수치·수락 상태는 Project Control의 특정 후보·파일 해시와 해당 CI 실행에 바인딩한 근거에서 확인한다.
+R6 UI·상태 저장·미디어·내일 예보·로컬 v2 API를 기반으로 현행 셸 계약은 `v43`이다. 하원 카드 전체의 T 전용 자료와 공통 DOM·렌더러 정책은 FEAT-004 §3.5를 따른다. 등원 화면·자료는 유지한다. [§13.3](#133-r6-구현과-재현-검증)은 재현 가능한 시험과 실행 근거 연결을 정의한다. 계약 변경만으로 구현·배포 완료를 확정하지 않는다. 최신 실행 결과·정확한 시험 수치·수락 상태는 Project Control의 특정 후보·파일 해시와 해당 CI 실행에 바인딩한 근거에서 확인한다.
 
 ## 구현 시작 기준 — 2026-12-01 설계 이력
 
@@ -24,7 +24,7 @@ R6 UI·상태 저장·미디어·내일 예보·로컬 v2 API를 기반으로 �
 | H10 오프라인·갱신 | T07 | 기존 SW 설치에서 새 셸로 전환 | A22·23·26 |
 | H11 상태 API 호환 | T06 | v1 부분 POST, v2 스키마·서버·미러 | A20·21 |
 | H12 검증·검토 연결 | T01·T07 | FEAT, 최신 후보 검토, 이력 생성 | A01~31 결과표와 §11.4 |
-| H13 4테마×4행동 그림 입력 | T03·T04·T06 | 부모 그림 설정과 v2 선택 맵 | A27 |
+| H13 6테마×4행동 그림 입력 | T03·T04·T06 | 부모 그림 설정과 v2 선택 맵 | A27 |
 | H14 목적지 없는 진행 표시 | T02·T05 | 네 행동 상태와 실제 완료·생략 수 | A28 |
 | H15 하원 전체 값은 서울 T=내일 | T05·T07 | 대표 기온·상태·미세먼지 T 동일 정각, 시간별 T09/12/15/18, 체감·강수 T09/16, 우측 일별도 T. 독립 TTL·조회 실패·목표일 검증 | A29 |
 | H16 가운데 패널 폐기 | T05 | 등원 공통 헤더 배치의 내일 날씨, 네 행동 카드의 실제 상태 | A30 |
@@ -285,7 +285,7 @@ A01~A25와 A27~A31는 구현 인계 검증이고, A26은 출시 전 실기기 �
 | A24 | 반복 모드 전환·기존 기능 | 시계·날씨·키즈노트 유지, 금요일 19:59:59/20:00 KST 전환과 미래 미확인 표시 유지, 조회·리스너 중복 없음 | T05 |
 | A25 | 브라우저 세로 800×1280 | 주요 조작부 겹침·잘림 없음, 기존 반응형 동작 유지 | T05 |
 | A26 | 실제 S7 기존 설치 | 홈 실행·실제 터치·업데이트·오프라인·재실행 확인 | T07/기기 검증 |
-| A27 | 테마별 하원 그림의 입력·해제·사본 복원 | 16슬롯 구분, 나머지 슬롯·등원·공통값 보존과 미리보기 일치 | T03·T04·T06 |
+| A27 | 테마별 하원 그림의 입력·해제·사본 복원 | 24슬롯 구분, 나머지 슬롯·등원·공통값 보존과 미리보기 일치 | T03·T04·T06 |
 | A28 | 목적지 없는 진행·완료·생략·복구 | 네 행동 카드의 상태·접근성·완료 수 일치, 숨긴 트랙이 등원에서 복원 | T02·T05 |
 | A29 | 하원 전체 T 예보와 독립 실패·자정 처리 | 대표 T 동일 정각·T09/12/15/18·체감/강수 T09/16·우측 T 일별, 부분·0·독립 TTL·위치·날짜·정각·보조 설명 검증 | T05·T07 |
 | A30 | 하원 중앙 패널 제거와 공간 재배치 | 헤더 바로 아래 카드, 중복 상태 목록·고정 슬로건·빈 행 0개, 가로·세로 읽기와 터치 가능 | T05 |
@@ -326,8 +326,8 @@ R6 구현은 아래 모듈과 시험에 연결한다. 명령은 검증 대상 �
 | --- | --- | --- |
 | T02 상태·날짜 | [test_routine_state.py](../../tests/test_routine_state.py) | 고정 순서·실제 마지막 완료·KST 키·루틴 격리 |
 | T03 저장 | [test_routine_persistence.py](../../tests/test_routine_persistence.py) | 원문 보존·원자 커밋·CAS·설정 분리·초기 복원 소유권 |
-| T04 미디어·설정 | [test_after_school_media.py](../../tests/test_after_school_media.py), [test_routine_editor.py](../../tests/test_routine_editor.py) | 별도 DB·16슬롯·늦은 입력·모드 격리·명시적 모드 열기 |
-| T05 제품 UI | [test_after_school_browser.py](../../tests/test_after_school_browser.py) | 4테마·가로/세로·카드·완료·생략·복구·취소·등원 복귀·공통 날씨 DOM |
+| T04 미디어·설정 | [test_after_school_media.py](../../tests/test_after_school_media.py), [test_routine_editor.py](../../tests/test_routine_editor.py) | 별도 DB·24슬롯·늦은 입력·모드 격리·명시적 모드 열기 |
+| T05 제품 UI | [test_after_school_browser.py](../../tests/test_after_school_browser.py) | 6테마·가로/세로·카드·완료·생략·복구·취소·등원 복귀·공통 날씨 DOM |
 | A28·A30·피드백 | [test_after_school_browser.py](../../tests/test_after_school_browser.py), [test_routine_feedback.py](../../tests/test_routine_feedback.py) | hidden·inert·aria-hidden 복원·카드 중심 진행·공통 날씨 DOM·3/4개 음원·커밋 뒤 효과 |
 | A29 내일 날씨 | [test_after_school_weather.py](../../tests/test_after_school_weather.py), [test_after_school_browser.py](../../tests/test_after_school_browser.py) | 모든 값 T·대표 동일 정각·독립 TTL/실패·부분 누락·0·3시간 경계·목표일/위치/정각·자정 경합·aria-description/title·저장된 예보 |
 | T06 API | [test_state_v2_api.py](../../tests/test_state_v2_api.py), [test_after_school_design_contract.py](../../tests/test_after_school_design_contract.py), [test_fullstack.py](../../tests/test_fullstack.py) | v1/v2·스키마·revision·409 중지·복원·재시작·쓰기 실패 |

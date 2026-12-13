@@ -166,7 +166,7 @@
   display: block;
   inline-size: 1.14em;
   block-size: 1.14em;
-  background-image: url("./word-pictures.png");
+  background-image: url("./word-pictures.png?release=v43");
   background-size: 300% 200%;
 }
 

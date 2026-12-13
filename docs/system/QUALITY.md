@@ -42,3 +42,10 @@ R6도 등록된 `fullstack_smoke`에 포함합니다. FEAT-004는 `tests/**`와 
 T07 시험은 기본 `fresh-install-ci`와 실제 이전 셸 갱신을 구분합니다. 결과의 상태·전체 체크·release·자산 해시를 특정 후보·CI 실행에 연결합니다. S7의 이전 실기기 상태는 `NOT_RUN`이며 [별도 기기 확인 기록](../product/GALAXY_TAB_S7_GUIDE.md#6-실제-s7-확인-기록)으로 갱신합니다.
 
 재현 명령은 [인계서 §13.3](../product/AFTER-SCHOOL-IMPLEMENTATION.md#133-r6-구현과-재현-검증)에 있습니다. `fullstack_smoke`의 실행 명령·의존 범위·제한 시간은 `config/workflow.toml`을 따릅니다. 최신 실행 결과와 정확한 시험 수치는 Project Control의 특정 후보·파일 해시 및 해당 CI 실행에 바인딩한 로컬 릴리스 보고·원장 근거에서 확인합니다. 제품 명세는 시험 범위와 재현 진입점을 유지합니다.
+
+
+## 5. 로컬 검증과 운영 증거
+
+- `test_fullstack_loopback_http_and_ui`는 FEAT-001 요청과 별도로 실제 브라우저의 FEAT-004 health·v2 요청을 확인한다. v1 복원 후 도장을 눌러 v2 응답, 디스크 사본, 다시 읽은 상태와 UI가 일치해야 한다. FEAT-002의 합성 만료·로그인·복구도 확인한 뒤 영수증을 생성한다. 실계정 연결을 하지 않은 가족 API 두 건은 사유와 함께 `NOT_RUN`으로 남긴다.
+- `test_supplies_stabilization.py`는 준비물 본문 지연, 정정과 취소, 재인증, 영속 저장 제외를 검사한다. 경계 폭에서의 두 모드와 부모 설정은 `test_viewport_boundaries.py`로 검사한다.
+- `test_after_school_offline.py`는 모듈과 음원 다운로드 오류 및 캐시 쓰기 거절을 재현한다. 이전 설치 시험은 수정 전 Git 원본의 web 디렉터리를 `FAMILY_DASHBOARD_OLD_WEB`에 지정한다. 신규 시험에서는 이 변수를 설정하지 않는다.

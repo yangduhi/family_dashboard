@@ -17,7 +17,7 @@ const uniqueIndex = (array, value) => {
   const index = Array.isArray(array) ? array.indexOf(value) : -1;
   return index >= 0 && array.lastIndexOf(value) === index ? index : -1;
 };
-const validPayload = payload => payload && typeof payload === "object" && !Array.isArray(payload) &&
+export const validPayload = payload => payload && typeof payload === "object" && !Array.isArray(payload) &&
   !payload.error && (payload.timezone === undefined || payload.timezone === "Asia/Seoul") &&
   (payload.utc_offset_seconds === undefined || payload.utc_offset_seconds === 32400) &&
   (payload.source === undefined || payload.source === "Open-Meteo");
@@ -57,7 +57,10 @@ function normalizeValues(row, date) {
 }
 
 export function normalizeTomorrowForecast(payload, now = Date.now()) {
-  const date = tomorrowDateKey(now);
+  return forecastForDate(payload, tomorrowDateKey(now));
+}
+
+function forecastForDate(payload, date) {
   if (!validPayload(payload)) return normalizeValues(null, date);
   const daily = payload.daily;
   const index = uniqueIndex(daily?.time, date);
@@ -83,6 +86,40 @@ export function normalizeTomorrowForecast(payload, now = Date.now()) {
     max: hasUnit(payload.daily_units, "temperature_2m_max", "°C") ? item(daily?.temperature_2m_max, index) : null,
     byHour, commute,
   }, date);
+}
+
+export function normalizeTodayForecast(payload, date, fetchedAt) {
+  const { code, min, max, hourly, commute } = forecastForDate(payload, date);
+  const current = currentConditions(payload);
+  return {
+    date, fetchedAt, source: "Open-Meteo", measuredAt: current.measuredAt,
+    tempC: current.tempC, weatherCode: current.weatherCode,
+    daily: { date, code, min, max }, hourly, commute,
+  };
+}
+
+export function currentConditions(payload) {
+  const { current, current_units: units } = validPayload(payload) ? payload : {};
+  const time = current?.time;
+  const measuredAt = typeof time === "string" && /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)
+    ? Date.parse(time + "+09:00") : NaN;
+  const concentration = field => hasUnit(units, field, "μg/m³", "µg/m³") ? bounded(current?.[field], 0) : null;
+  return {
+    measuredAt, pm10: concentration("pm10"), pm25: concentration("pm2_5"),
+    tempC: hasUnit(units, "temperature_2m", "°C") ? temperature(current?.temperature_2m) : null,
+    weatherCode: hasUnit(units, "weather_code", "wmo code") ? weatherCode(current?.weather_code) : null,
+  };
+}
+
+// Recheck persisted values independently of the timestamp and location checks at display time.
+export function normalizeWeatherCache(cache) {
+  const daily = cache.daily?.date === cache.date ? cache.daily : null;
+  const { code, min, max, hourly, commute } = normalizeValues({
+    code: daily?.code, min: daily?.min, max: daily?.max, hourly: cache.hourly, commute: cache.commute,
+  }, cache.date);
+  return { ...cache, tempC: temperature(cache.tempC), weatherCode: weatherCode(cache.weatherCode),
+    daily: daily && { date: cache.date, code, min, max }, hourly, commute,
+    tomorrow: cache.tomorrow ? normalizeValues(cache.tomorrow, cache.tomorrow.date) : null };
 }
 
 export function normalizeTomorrowAir(payload, now = Date.now()) {

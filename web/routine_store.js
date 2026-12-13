@@ -1,6 +1,6 @@
 import {
   createDay, emptyEffects, isValidDateKey, migrateLegacyV1, reduceRoutineCommand, routineError, seoulDateKey, validateStateV2,
-} from "./routine_state.js?release=v42";
+} from "./routine_state.js?release=v43";
 
 export const STATE_DB_NAME = "family_dashboard_state_v2";
 export const STATE_DB_VERSION = 1;
@@ -191,7 +191,6 @@ export async function readState() {
 export async function commitCommand(command) {
   const result = await transact("readwrite", ({ store, get, setResult }) => {
     get("state", (document) => {
-      validateStateV2(document);
       const result = reduceRoutineCommand(document, command, seoulDateKey());
       if (document.revision === Number.MAX_SAFE_INTEGER) throw routineError("INVALID_COMMAND");
       result.document.revision = document.revision + 1;

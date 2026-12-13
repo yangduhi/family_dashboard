@@ -43,7 +43,7 @@ ui_flows:
 | 저장·축하 | `routine_store.js`가 v2 상태·이전 원문·revision과 최초 피날레 사용을 트랜잭션으로 저장한다. | 커밋 성공 후 효과를 실행한다. 실패·충돌 검증은 실행 근거를 따로 확인한다. |
 | 미디어 | `routine_media.js`가 등원 기존 DB와 하원 `family_dashboard_media_v2`를 분리한다. | Blob·업로드·삭제·선택은 루틴 범위로 제한한다. 설계 당시 DB 명칭은 §7.1에 남긴다. |
 | 로컬 API | `server.py`·`state_v2.py`가 기존 v1과 별도 v2 GET/POST를 제공한다. | v1 부분 갱신·기존 파일과 v2 serverRevision·원자 저장 경계를 보존한다. |
-| 셸·운영 | 현행 SW 템플릿 계약은 `v28`이며 새 모듈·CSS·`ready-3.wav`를 필수 자산에 포함한다. | T07 테스트는 새 자산 실패·동일 프로필 갱신·오프라인 재시작을 다룬다. 계약 버전과 실제 배포 리비전·실행 통과는 구분한다. |
+| 셸·운영 | 현행 SW 템플릿 계약은 `v43`이며 새 모듈·CSS·`ready-3.wav`를 필수 자산에 포함한다. | T07 테스트는 새 자산 실패·동일 프로필 갱신·오프라인 재시작을 다룬다. 계약 버전과 실제 배포 리비전·실행 통과는 구분한다. |
 | 준비물 | 금요일 20:00 KST에 다음 주로 넘어간다. 미완료 판정에서 미래 날짜에 확인된 안내가 없으면 ‘준비물 확인 중’을 사용한다. | 공개·인증 환경의 노출 조건과 주간 전환을 유지한다. `supplies` 응답은 v2 저장·미러 전송 대상에서 제외한다. |
 
 현재 v1/v2 API 경계는 [API 계약](../../contracts/api/README.md), 기존 화면은 [기본 보드](FEAT-001-initial.md), 준비물 판정은 [준비물 기능](FEAT-002-kidsnote-supplies.md)을 따른다. [상태 스키마](../../contracts/api/dashboard_state_v2.schema.json)와 [쓰기 요청 스키마](../../contracts/api/dashboard_state_v2_write.schema.json)를 서버·브라우저가 사용한다. 이 기능의 `api_endpoints`에 v2 경로를 연결했다. 실행 영수증과 후보 적용성은 해당 Project Control 후보·파일 및 문서 해시와 CI 실행에 연결한다.
@@ -169,7 +169,7 @@ A01은 좌우 여백·카드 열과 폭·터치 크기를 비교한다. A25·A30
 
 ### 3.5 내일 날씨
 
-`v28`은 서울 기준 D=오늘, T=내일로 정한다. 금요일의 T는 토요일이며 주말을 건너뛰지 않는다. 과거 날짜의 하원 루틴을 열어 두어도 날씨 목표는 현재 서울 날짜에서 계산한다. 하원 카드의 모든 기온·상태·대기질·시간대·일별 값은 T만 사용한다. 오늘이나 모레로 대체하지 않는다. 시계와 등원 화면·자료 선택은 그대로 유지한다.
+서울 기준 D=오늘, T=내일로 정한다. 금요일의 T는 토요일이며 주말을 건너뛰지 않는다. 과거 날짜의 하원 루틴을 열어 두어도 날씨 목표는 현재 서울 날짜에서 계산한다. 하원 카드의 모든 기온·상태·대기질·시간대·일별 값은 T만 사용한다. 오늘이나 모레로 대체하지 않는다. 시계와 등원 화면·자료 선택은 그대로 유지한다.
 
 | 공통 카드 항목 | 하원 자료 선택 |
 | --- | --- |
@@ -410,7 +410,7 @@ v1 JSON이 손상됐거나 진행 날짜가 유효하지 않다면 원문을 보
 | 신규 하원 GIF/WebP 풀 | family_dashboard_media_v2 | DB 버전 1, mediaPool store. 설계 당시 명칭은 family_dashboard_after_school_media_v1이었으며 실제 구현 이름은 routine_media.js의 상수를 따른다. |
 | 기존 공통 마스코트·도장·등원 고정 그림 | v2 preferences.customImages | v1 값을 보존 |
 | 하원 공통 고정 그림 | v2 afterSchoolImages | 기존 공통값 보존 |
-| 하원 테마 고정 그림 | v2 afterSchoolImagesByTheme | 테마·행동별 최대 20개 슬롯 |
+| 하원 테마 고정 그림 | v2 afterSchoolImagesByTheme | 테마·행동별 최대 24개 슬롯 |
 
 하원 미디어의 ID는 after_school:${themeId}:${stepId}:${normalizedRelPath}다. 레코드에는 id, routineId, theme, step, relPath, displayName, mimeType, size, blob, addedAt을 저장한다. 인덱스는 byRoutineThemeStep=[routineId,theme,step]다.
 
@@ -427,7 +427,7 @@ v1 JSON이 손상됐거나 진행 날짜가 유효하지 않다면 원문을 보
 - 업로드 도중 모드가 바뀌어도 시작한 슬롯에 저장한다. 늦은 응답이 현재 다른 모드의 미리보기를 덮어쓰지 않도록 context 토큰을 확인한다.
 - 하원 ZIP의 권장 경로는 after_school/<themeId>/<stepId>/<filename>이다. 넘버블록스 1~5(`numberblocks`)와 6~10(`numberblocks610`)은 경로의 범위 표기(`1~5`, `6~10`, `610` 등)로 구분하며 범위가 없는 넘버블록스 경로는 현재 선택한 넘버블록스 테마를 따른다. 카봇(`carbot`)은 경로에 `carbot`, `hello_carbot`, `카봇`, `헬로카봇` 표기를 포함하면 자동 분류한다.
 - 옷, 가방 같은 단어만 보고 하원 파일을 등원 슬롯에 등록하지 않는다. 모호한 일괄 파일은 미분류로 남기고 슬롯 지정 등록을 안내한다.
-- 기존 등원 ZIP 분류 규칙은 morning 범위에서 유지한다.
+- 기존 등원 ZIP 분류 규칙은 morning 범위에서 유지한다. ZIP 항목의 로컬 헤더와 중앙 디렉터리, 해제 크기·CRC를 대조한다. 개별 파일은 최대 50 MiB다. 한 배치의 저장 실패는 전부 취소하고 앞서 저장한 배치는 보존한다.
 - poster/, posters/, 숨김 파일·메타데이터 제외는 기존 규칙을 따른다. ZIP 일괄 가져오기는 압축 해제 전에 미분류 항목을 제외하고 소규모 배치 단위로 IndexedDB에 스트리밍 저장하며 진행 상태를 표시해 대용량 단일 ZIP을 분할 없이 등록할 수 있다.
 - 삭제는 현재 루틴·테마·행동 범위에 한정한다. 이름이 같은 다른 모드의 파일은 보존한다.
 
@@ -495,7 +495,7 @@ v2 오류 응답의 공통 형식은 `{"ok":false,"error":"REVISION_CONFLICT"}`�
 
 서버에서 v2 사본이 비어 있고 기존 v1 저장 파일이 있으면 빈 브라우저의 최초 복원에서만 v1을 읽어 이전한다. 기존 브라우저 v1 또는 v2가 있으면 기기 자료를 우선한다. 서버 복원 중 늦은 응답과 충돌해도 로컬 입력은 보존한다. 손상된 상태·413·네트워크 실패에서 맹목적으로 같은 자료를 반복 전송하지 않는다. 사본 상태를 부모 영역에 표시한다. 재전송은 최신 유효 상태와 마지막 확인 revision을 사용한다.
 
-기존 로컬 서버 호스트 탐지 범위를 유지하고, health가 v2를 광고할 때만 v2를 사용한다. 정적 Pages·인증 가족 보드의 동작에는 이 API를 요구하지 않는다.
+기본 서버는 `127.0.0.1`에 바인딩한다. LAN 공유는 명시적인 `--host`로 선택한다. 클라이언트는 localhost·127.0.0.1·사설 IPv4 전체 주소를 판별하고, health가 v2를 광고할 때만 v2를 사용한다. 정적 Pages·인증 가족 보드의 동작에는 이 API를 요구하지 않는다.
 
 - 이번 부팅 이전에 브라우저 v2와 v1이 모두 없었던 경우만 서버 상태의 초기 복원 후보로 삼는다.
 - v2 state가 없고 v1 상태가 있으면 검증 후 v1 이전 경로를 적용할 수 있다.
@@ -515,7 +515,7 @@ v2 오류 응답의 공통 형식은 `{"ok":false,"error":"REVISION_CONFLICT"}`�
 
 새 JS 모듈과 ready-3.wav를 SHELL_ASSETS에 포함한다. 모든 import의 release 쿼리, HTML release meta, CACHE_VERSION이 같은 묶음을 가리켜야 한다. 배포의 SHA 치환 구조를 유지하고 새 파일이 치환 대상에 포함되는지 확인한다.
 
-새 묶음의 필수 자산 하나라도 실패하면 설치를 성공 처리하지 않는다. 기존 설치와 새로 설치한 프로필을 구분해 검사한다. 상태 DB·기존 GIF DB를 캐시 정리 대상으로 취급하지 않는다. scope·start_url·설치 출처를 바꾸지 않는다.
+새 묶음의 필수 자산 하나라도 실패하면 설치를 성공 처리하지 않는다. 캐시 쓰기가 실패하면 모든 쓰기가 끝난 뒤 이번 설치가 만든 불완전한 캐시만 제거한다. 낱말 그림도 CSS와 같은 release를 사용한다. 기존 설치와 새로 설치한 프로필을 구분해 검사한다. 상태 DB·기존 GIF DB를 캐시 정리 대상으로 취급하지 않는다. scope·start_url·설치 출처를 바꾸지 않는다.
 
 ## 10. 구현 시 영향 파일
 
@@ -529,7 +529,7 @@ v2 오류 응답의 공통 형식은 `{"ok":false,"error":"REVISION_CONFLICT"}`�
 | 추가 | web/routine_media.js | 등원 기존 DB 위임·하원 전용 DB |
 | 추가 | web/local_state_sync.js | 선택적 v2 사본·초기 복원 |
 | 추가 | web/after_school_view.js, web/after_school.css | R6 카드 상태·중앙 패널 제거·등원 숨김 속성 복원 |
-| 추가 | web/routine_settings.js, web/routine_settings.css | 독립 설정 탭·16슬롯·명시적 보드 열기 |
+| 추가 | web/routine_settings.js, web/routine_settings.css | 독립 설정 탭·24슬롯·명시적 보드 열기 |
 | 추가 | web/routine_weather.js | 서울 내일 예보·캐시·목표 날짜 경합 |
 | 수정 | web/app.js | 기존 렌더러·조작부와 내일 일별/시간별 예보·캐시를 연결 |
 | 수정 | web/assets.js | 하원 네 행동 기본 그림. 기존 등원 자료 보존 |

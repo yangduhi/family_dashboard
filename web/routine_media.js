@@ -4,9 +4,9 @@ import {
   clearMediaBySlot, clearMediaByTheme, getImageMimeType, loadMediaPoolByTheme,
   normalizeRelPath, extractDisplayName, parseZipEntries, pickRandomFromPool, putMediaItems,
   MAX_ZIP_ENTRY_BYTES, matchNumberblocksThemes, CARBOT_THEME_RE,
-} from "./media_store.js?release=v42";
-import { AFTER_SCHOOL_STEP_IDS } from "./routines.js?release=v42";
-import { THEMES } from "./assets.js?release=v42";
+} from "./media_store.js?release=v43";
+import { AFTER_SCHOOL_STEP_IDS } from "./routines.js?release=v43";
+import { THEMES } from "./assets.js?release=v43";
 
 export { AFTER_SCHOOL_STEP_IDS };
 
@@ -71,13 +71,21 @@ export function openRoutineMediaDb() {
   if (typeof indexedDB === "undefined") return Promise.reject(new Error("IndexedDB를 지원하지 않는 환경입니다."));
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(ROUTINE_MEDIA_DB_NAME, 1);
+    let blocked = false;
     request.onupgradeneeded = () => {
       const store = request.result.createObjectStore(ROUTINE_MEDIA_STORE, { keyPath: "id" });
       store.createIndex("byRoutineThemeStep", ["routineId", "theme", "step"], { unique: false });
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      if (blocked) { request.result.close(); return; }
+      request.result.onversionchange = () => request.result.close();
+      resolve(request.result);
+    };
     request.onerror = () => reject(request.error || new Error("미디어 저장소를 열지 못했습니다."));
-    request.onblocked = () => reject(new Error("다른 탭에서 미디어 저장소를 사용하고 있습니다."));
+    request.onblocked = () => {
+      blocked = true;
+      reject(new Error("다른 탭에서 미디어 저장소를 사용하고 있습니다."));
+    };
   });
 }
 
@@ -121,7 +129,7 @@ export async function putRoutineMedia({ routineId, themeId, stepId, items }) {
     }
     const relPath = normalizeRelPath(item.relPath || item.name);
     const mimeType = getImageMimeType(relPath);
-    if (!mimeType || !(item.blob instanceof Blob) || item.blob.size > MAX_ZIP_ENTRY_BYTES
+    if (!mimeType || !(item.blob instanceof Blob) || item.blob.size === 0 || item.blob.size > MAX_ZIP_ENTRY_BYTES
       || (item.blob.type && item.blob.type !== mimeType)) throw new TypeError("지원하지 않는 이미지입니다(최대 50MB).");
     const id = buildRoutineMediaRecordId({ routineId, themeId, stepId, relPath });
     if (item.id !== undefined && item.id !== id) throw new TypeError("미디어 ID가 범위와 일치하지 않습니다.");
@@ -142,7 +150,11 @@ export async function clearRoutineMedia(scope) {
   const { routineId, themeId, stepId } = scope;
   if (routineId === "morning") return stepId === undefined ? clearMediaByTheme(themeId) : clearMediaBySlot(themeId, stepId);
   return transaction("readwrite", (store) => {
-    const request = store.openCursor();
+    const index = store.index("byRoutineThemeStep");
+    const prefix = [routineId, themeId];
+    const range = stepId === undefined ? IDBKeyRange.bound(prefix, [...prefix, []])
+      : IDBKeyRange.only([...prefix, stepId]);
+    const request = index.openCursor(range);
     request.onsuccess = () => {
       const cursor = request.result;
       if (!cursor) return;
@@ -183,6 +195,8 @@ export async function importRoutineMedia({
   onProgress = null,
 }) {
   validateMediaScope({ routineId, themeId, stepId });
+  if (!Number.isSafeInteger(batchMaxBytes) || batchMaxBytes <= 0
+    || !Number.isSafeInteger(batchMaxItems) || batchMaxItems <= 0) throw new TypeError("잘못된 가져오기 배치 크기입니다.");
   let saved = 0;
   let unclassified = 0;
   const byTheme = Object.fromEntries(SUPPORTED_THEMES.map((theme) => [theme, 0]));
@@ -213,6 +227,15 @@ export async function importRoutineMedia({
   };
 
   const add = async (meta, blob) => {
+    if (!(blob instanceof Blob) || blob.size === 0 || blob.size > MAX_ZIP_ENTRY_BYTES
+      || (blob.type && blob.type !== meta.mimeType)) throw new TypeError("지원하지 않는 이미지입니다(최대 50MB).");
+    const image = new Image();
+    const url = URL.createObjectURL(blob);
+    try { image.src = url; await image.decode(); }
+    catch { throw new TypeError("이미지 디코딩에 실패했습니다."); }
+    finally { image.removeAttribute("src"); URL.revokeObjectURL(url); }
+    // Flush before the next file would overflow the current bounded batch.
+    if (bufferedItems && bufferedBytes + blob.size > batchMaxBytes) await flush();
     const key = `${meta.theme}:${meta.step}`;
     if (!groups.has(key)) groups.set(key, { routineId, themeId: meta.theme, stepId: meta.step, items: [] });
     groups.get(key).items.push({ relPath: meta.relPath, blob });
@@ -223,7 +246,7 @@ export async function importRoutineMedia({
     }
   };
 
-  for (const file of files) {
+  try { for (const file of files) {
     if (/\.zip$/i.test(file.name)) {
       let currentMeta = null;
       const shouldReadEntry = (entryPath) => {
@@ -250,5 +273,9 @@ export async function importRoutineMedia({
     }
   }
   await flush();
+  } catch (error) {
+    error.importResult = { saved, unclassified, byTheme: { ...byTheme } };
+    throw error;
+  }
   return { saved, unclassified, byTheme };
 }

@@ -1,15 +1,14 @@
-import { DAYCARE_SVG, FIXED_LOCATION, STEP_ILLUSTRATIONS, STEP_META, THEMES } from "./assets.js?release=v42";
-import { createStampAudio } from "./stamp-audio.js?release=v42";
-export { resolveUploadedImageMime } from "./media_store.js?release=v42";
-import { getRoutine } from "./routines.js?release=v42";
-import { getRoutineSettings, getRunView, migrateLegacyV1, seoulDateKey, validateStateV2 } from "./routine_state.js?release=v42";
-import { bootstrapDashboard, commitCommand, readState, readMirrorMeta, writeMirrorMeta, restoreInitialState, subscribeToState } from "./routine_store.js?release=v42";
-import { loadRoutineMedia, selectRoutineMedia } from "./routine_media.js?release=v42";
-import { createRoutineSettings } from "./routine_settings.js?release=v42";
-import { createLocalStateSync } from "./local_state_sync.js?release=v42";
-import * as afterSchool from "./after_school_view.js?release=v42";
-import { createAfterSchoolPlay } from "./after_school_play.js?release=v42";
-import * as routineWeather from "./routine_weather.js?release=v42";
+import { DAYCARE_SVG, FIXED_LOCATION, STEP_ILLUSTRATIONS, STEP_META, THEMES } from "./assets.js?release=v43";
+import { createStampAudio } from "./stamp-audio.js?release=v43";
+import { getRoutine } from "./routines.js?release=v43";
+import { getRoutineSettings, getRunView, migrateLegacyV1, seoulDateKey, storedImageUrl, validateStateV2 } from "./routine_state.js?release=v43";
+import { bootstrapDashboard, commitCommand, readState, readMirrorMeta, writeMirrorMeta, restoreInitialState, subscribeToState } from "./routine_store.js?release=v43";
+import { loadRoutineMedia, selectRoutineMedia } from "./routine_media.js?release=v43";
+import { createRoutineSettings } from "./routine_settings.js?release=v43";
+import { createLocalStateSync } from "./local_state_sync.js?release=v43";
+import * as afterSchool from "./after_school_view.js?release=v43";
+import { createAfterSchoolPlay } from "./after_school_play.js?release=v43";
+import * as routineWeather from "./routine_weather.js?release=v43";
 
 export const UNDO_HOLD_MS = 1500;
 export const PARENT_HOLD_MS = 3000;
@@ -30,8 +29,7 @@ const SEOUL_LONG_DATE = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul
 const SEOUL_SHORT_DATE = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", month: "numeric",
   day: "numeric", weekday: "short" });
 const DEFAULT_CHILD_NAME = "친구야";
-const MASCOT_SLOTS = ["mascot", ...Object.keys(THEMES).map((themeId) => `mascot_${themeId}`)];
-const isStoredSvg = (url) => typeof url === "string" && /^data:image\/svg\+xml[;,]/i.test(url);
+
 export function resolveThemeMascotUrl(state, themeId = state?.theme) {
   const custom = state?.customImages || {};
   return custom[`mascot_${themeId}`] || custom.mascot || null;
@@ -42,76 +40,6 @@ export function resolveThemeStampUrl(state, themeId = state?.theme) {
   const themeStamp = custom[`stamp_${themeId}`];
   if (THEMES[themeId]?.preferThemeMedia && custom[`mascot_${themeId}`]) return themeStamp || null;
   return themeStamp || custom.stamp || null;
-}
-
-export function formatDateISO(date = new Date()) {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
-export function createDefaultState(todayStr = formatDateISO()) {
-  return {
-    theme: "babyshark",
-    childName: DEFAULT_CHILD_NAME,
-    schoolLabel: "어린이집",
-    departureTime: "08:50",
-    prepStartTime: "07:50",
-    stepsCompleted: [false, false, false, false],
-    lastStampedDate: todayStr,
-    location: { ...FIXED_LOCATION },
-    soundEnabled: true,
-    ttsEnabled: true,
-    customImages: {
-      mascot: null,
-      mascot_babyshark: null,
-      mascot_pororo: null,
-      mascot_tayo: null,
-      mascot_numberblocks: null,
-      mascot_numberblocks610: null,
-      mascot_carbot: null,
-      stamp: null,
-      stamp_babyshark: null,
-      stamp_pororo: null,
-      stamp_tayo: null,
-      stamp_numberblocks: null,
-      stamp_numberblocks610: null,
-      stamp_carbot: null,
-      step1: null,
-      step2: null,
-      step3: null,
-      step4: null,
-    },
-  };
-}
-
-export function normalizeDailyState(rawState, todayStr = formatDateISO()) {
-  const base = createDefaultState(todayStr);
-  const state = {
-    ...base,
-    ...(rawState || {}),
-    location: { ...FIXED_LOCATION },
-    customImages: { ...base.customImages, ...(rawState?.customImages || {}) },
-  };
-  for (const key of MASCOT_SLOTS) {
-    if (isStoredSvg(state.customImages[key])) state.customImages[key] = null;
-  }
-  if (typeof state.theme !== "string" || !Object.hasOwn(THEMES, state.theme)) {
-    state.theme = "babyshark";
-  }
-  const childName = typeof state.childName === "string" ? state.childName.trim().slice(0, 20) : "";
-  state.childName = !childName || ["우리 딸"].includes(childName) ? DEFAULT_CHILD_NAME : childName;
-  if (!Array.isArray(state.stepsCompleted) || state.stepsCompleted.length !== 4) {
-    state.stepsCompleted = [false, false, false, false];
-  } else {
-    state.stepsCompleted = state.stepsCompleted.map(Boolean);
-  }
-  if (state.lastStampedDate !== todayStr) {
-    state.stepsCompleted = [false, false, false, false];
-    state.lastStampedDate = todayStr;
-  }
-  return state;
 }
 
 function parseMinutesOfDay(hhmm) {
@@ -153,47 +81,6 @@ export function computeCountdown(nowDate, prepStartTime, departureTime) {
 
 function timely(timestamp, now, maxAge) {
   return Number.isFinite(timestamp) && timestamp <= now && now - timestamp <= maxAge;
-}
-
-function seoulMeasurementTime(value) {
-  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)
-    ? Date.parse(value + "+09:00") : NaN;
-}
-
-function datedForecast(daily, date) {
-  const index = Array.isArray(daily?.time) ? daily.time.indexOf(date) : -1;
-  if (index < 0) return null;
-  const min = daily.temperature_2m_min?.[index];
-  const max = daily.temperature_2m_max?.[index];
-  const code = daily.weather_code?.[index];
-  return {
-    date,
-    code: routineWeather.forecastCondition(code) ? code : null,
-    min: Number.isFinite(min) && (!Number.isFinite(max) || min <= max) ? min : null,
-    max: Number.isFinite(max) && (!Number.isFinite(min) || min <= max) ? max : null,
-  };
-}
-
-function forecastSnapshot(payload, now) {
-  const date = SEOUL_WEATHER_DATE.format(now);
-  const hours = payload.hourly;
-  const times = Array.isArray(hours?.time) ? hours.time : [];
-  const hourIndex = hour => times.indexOf(`${date}T${String(hour).padStart(2, "0")}:00`);
-  const commute = Object.fromEntries(COMMUTE_HOURS.map(hour => {
-    const index = hourIndex(hour);
-    const rain = hours?.precipitation_probability?.[index];
-    return [hour, {
-      feelsLike: hours?.apparent_temperature?.[index],
-      rain: Number.isFinite(rain) && rain >= 0 && rain <= 100 ? rain : null,
-    }];
-  }));
-  return {
-    date, fetchedAt: now, measuredAt: seoulMeasurementTime(payload.current?.time),
-    tempC: payload.current?.temperature_2m, weatherCode: payload.current?.weather_code,
-    daily: datedForecast(payload.daily, date),
-    hourly: routineWeather.TOMORROW_HOURS.map(hour => hours?.temperature_2m?.[hourIndex(hour)] ?? null),
-    commute,
-  };
 }
 
 function airQualityDisplay(pm25, pm10) {
@@ -392,11 +279,11 @@ function setupClockExpansion(face) {
 async function initDashboardApp() {
   const now = new Date();
   const dateKey = seoulDateKey(now);
-  const defaults = createDefaultState(dateKey);
+  const defaults = { childName: DEFAULT_CHILD_NAME };
   let bootError;
   let initial;
   try {
-    initial = await bootstrapDashboard(now, { legacyDefaults: createDefaultState });
+    initial = await bootstrapDashboard(now, { legacyDefaults: defaults });
   } catch (error) {
     bootError = error;
     initial = { document: migrateLegacyV1(null, null, null, dateKey, defaults),
@@ -440,7 +327,10 @@ async function initDashboardApp() {
     run = board.days[context.dateKey][context.routineId];
     view = getRunView(board, context);
     const settings = getRoutineSettings(board, context.routineId);
-    state = { ...settings, location: board.preferences.location, schoolLabel: board.preferences.schoolLabel,
+    for (const [slot, value] of Object.entries(settings.customImages)) {
+      settings.customImages[slot] = storedImageUrl(value);
+    }
+    state = { ...settings, schoolLabel: board.preferences.schoolLabel,
       prepStartTime: board.preferences.prepStartTime, departureTime: board.preferences.departureTime };
     feedback = settings.feedback;
   }
@@ -643,7 +533,8 @@ async function initDashboardApp() {
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed?.locationId === FIXED_LOCATION.id && (parsed.source === undefined || parsed.source === "Open-Meteo")) {
-          return { ...parsed, cached: true };
+          const data = key === WEATHER_CACHE_KEY ? routineWeather.normalizeWeatherCache(parsed) : parsed;
+          return { ...data, cached: true };
         }
       }
     } catch {
@@ -765,7 +656,8 @@ async function initDashboardApp() {
       now.getUTCHours(), timely(weatherData?.fetchedAt, now, WEATHER_CACHE_MAX_MS),
       timely(weatherData?.tomorrowFetchedAt ?? weatherData?.fetchedAt, now, WEATHER_CACHE_MAX_MS),
       now <= (weatherData?.tomorrowExpiresAt ?? weatherData?.expiresAt ?? Infinity),
-      timely(tomorrowAir?.fetchedAt, now, WEATHER_CACHE_MAX_MS),
+      timely(tomorrowAir?.fetchedAt, now, WEATHER_CACHE_MAX_MS), now <= (tomorrowAir?.expiresAt ?? Infinity),
+      now <= (weatherData?.expiresAt ?? Infinity),
       timely(weatherData?.measuredAt, now, CURRENT_MAX_MS), timely(airData?.measuredAt, now, CURRENT_MAX_MS),
     ].join();
     if (weatherDay !== seoulDay || timeState !== weatherTimeState) {
@@ -820,7 +712,9 @@ async function initDashboardApp() {
     const tomorrowReport = tomorrowController.report();
     const tomorrow = tomorrowReport?.tomorrow;
     const hour = Number(SEOUL_WEATHER_HOUR.format(now));
-    const available = timely(weatherData?.fetchedAt, now, WEATHER_CACHE_MAX_MS) ? weatherData : null;
+    const available = timely(weatherData?.fetchedAt, now, WEATHER_CACHE_MAX_MS)
+      && (weatherData.expiresAt === undefined || Number.isFinite(weatherData.expiresAt) && now <= weatherData.expiresAt)
+      ? weatherData : null;
     const date = SEOUL_WEATHER_DATE.format(now);
     const today = available?.date === date ? available : null;
     const displayInstant = afterSchoolMode ? now + 86_400_000 : now;
@@ -837,6 +731,7 @@ async function initDashboardApp() {
     const observedAir = timely(airData?.measuredAt, now, CURRENT_MAX_MS) &&
       SEOUL_WEATHER_DATE.format(airData.measuredAt) === date ? airData : null;
     const forecastAir = tomorrowAir?.date === displayDate && timely(tomorrowAir.fetchedAt, now, WEATHER_CACHE_MAX_MS)
+      && (tomorrowAir.expiresAt === undefined || Number.isFinite(tomorrowAir.expiresAt) && now <= tomorrowAir.expiresAt)
       ? tomorrowAir : null;
     const measured = afterSchoolMode ? forecastAir?.byHour?.[hour] : observedAir;
     const air = airQualityDisplay(measured?.pm25, measured?.pm10);
@@ -1092,7 +987,7 @@ async function initDashboardApp() {
     if (weatherPending) return weatherPending;
     const requestDay = seoulDateKey();
     const target = tomorrowController.beginRequest();
-    const { lat, lon } = state.location;
+    const { lat, lon } = FIXED_LOCATION;
     const forecastUrl =
       `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
       `&current=temperature_2m,weather_code&hourly=temperature_2m,apparent_temperature,precipitation_probability,weather_code` +
@@ -1108,8 +1003,7 @@ async function initDashboardApp() {
     }
 
     const updateForecast = readWeather(forecastUrl).then(payload => {
-      if (!payload || payload.error || (payload.timezone && payload.timezone !== "Asia/Seoul") ||
-          (payload.utc_offset_seconds !== undefined && payload.utc_offset_seconds !== 32400) ||
+      if (!routineWeather.validPayload(payload) ||
           (!payload.current && !payload.daily && !payload.hourly)) {
         throw new Error("Weather payload missing");
       }
@@ -1117,20 +1011,17 @@ async function initDashboardApp() {
       if (requestDay !== seoulDateKey(new Date(fetchedAt))) { tomorrowController.fail(target); return; }
       tomorrowController.update({ forecast: payload, fetchedAt, target });
       const report = tomorrowController.report();
-      weatherData = { ...forecastSnapshot(payload, fetchedAt), locationId: FIXED_LOCATION.id,
+      weatherData = { ...routineWeather.normalizeTodayForecast(payload, requestDay, fetchedAt), locationId: FIXED_LOCATION.id,
         tomorrow: report?.tomorrow, tomorrowFetchedAt: report?.fetchedAt, tomorrowExpiresAt: report?.expiresAt };
       saveWeatherCache(WEATHER_CACHE_KEY, weatherData);
     }).catch(() => { tomorrowController.fail(target); if (weatherData) weatherData.cached = true; });
     const updateAir = readWeather(airUrl).then(payload => {
       const fetchedAt = Date.now();
       if (requestDay !== seoulDateKey(new Date(fetchedAt))) return;
-      if (!payload || payload.error || (payload.timezone && payload.timezone !== "Asia/Seoul") ||
-          (payload.utc_offset_seconds !== undefined && payload.utc_offset_seconds !== 32400)) {
+      if (!routineWeather.validPayload(payload)) {
         throw new Error("Air quality payload missing");
       }
-      const current = payload.current;
-      airData = current ? { measuredAt: seoulMeasurementTime(current.time),
-        pm10: current.pm10, pm25: current.pm2_5 } : null;
+      airData = routineWeather.currentConditions(payload);
       const forecast = routineWeather.normalizeTomorrowAir(payload, fetchedAt);
       if (Object.values(forecast.byHour).some(row => Number.isFinite(row?.pm10) || Number.isFinite(row?.pm25))) {
         tomorrowAir = { ...forecast, source: "Open-Meteo", locationId: FIXED_LOCATION.id, fetchedAt };
@@ -1142,8 +1033,7 @@ async function initDashboardApp() {
       airData = null;
       if (tomorrowAir) tomorrowAir.cached = true;
     });
-    weatherPending = Promise.allSettled([updateForecast, updateAir]).then(([forecast]) => {
-      if (forecast.status === "rejected" && weatherData) weatherData.cached = true;
+    weatherPending = Promise.allSettled([updateForecast, updateAir]).then(() => {
       weatherPending = null;
       renderWeather();
       if (requestDay !== seoulDateKey()) refreshWeather();
@@ -1169,9 +1059,10 @@ async function initDashboardApp() {
   };
   function mirrorStatus() {
     const status = mirror?.getStatus() || {};
-    const message = !status.available ? "진행은 이 기기에 저장됩니다." : status.paused
-      ? (mirrorLabels[status.error] || "서버 사본 저장이 중지되었습니다.") : "이 기기의 진행을 로컬 서버에도 저장합니다.";
-    return { ...status, message };
+    const message = status.paused
+      ? (mirrorLabels[status.error] || "서버 사본 저장이 중지되었습니다.")
+      : status.available ? "이 기기의 진행을 로컬 서버에도 저장합니다." : "진행은 이 기기에 저장됩니다.";
+    return { ...status, message, retryable: status.paused };
   }
   mirror = createLocalStateSync({
     storage: { readDocument: readState, readMirrorMetadata: readMirrorMeta, writeMirrorMetadata: writeMirrorMeta,
@@ -1183,7 +1074,7 @@ async function initDashboardApp() {
       const note = document.getElementById("mirror-status");
       const retry = document.getElementById("btn-retry-mirror");
       if (note) note.textContent = status.message;
-      if (retry) retry.hidden = !(status.available && status.paused);
+      if (retry) retry.hidden = !status.retryable;
     },
   });
   editor = createRoutineSettings({

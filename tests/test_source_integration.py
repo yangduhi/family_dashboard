@@ -23,17 +23,22 @@ def test_generic_defaults_preserve_custom_names_and_private_stager_compatibility
     html = (ROOT / "web/index.html").read_text(encoding="utf-8")
     default = re.search(r'const DEFAULT_CHILD_NAME = "([^"\r\n]+)";', app)
     assert default and default[1] == "친구야"
-    assert re.search(r'\[([^\]\r\n]+)\]\.includes\(childName\) \? DEFAULT_CHILD_NAME', app)
+    # The private stager accepts the public default with no legacy name list.
+    assert "const defaults = { childName: DEFAULT_CHILD_NAME }" in app
+    assert "bootstrapDashboard(now, { legacyDefaults: defaults })" in app
     assert "친구야" in html
     assert default_dashboard_state()["childName"] == "친구야"
     assert validate_dashboard_state({"childName": "사용자 호칭"})["childName"] == "사용자 호칭"
     script = f"""
       import assert from 'node:assert/strict';
-      import {{createDefaultState, normalizeDailyState}} from {json.dumps((ROOT / 'web/app.js').as_uri())};
+      import {{migrateLegacyV1}} from {json.dumps((ROOT / 'web/routine_state.js').as_uri())};
       const day = '2026-11-21';
-      assert.equal(createDefaultState(day).childName, '친구야');
-      const custom = normalizeDailyState({{...createDefaultState(day), childName:'사용자 호칭'}}, day);
-      assert.equal(custom.childName, '사용자 호칭');
+      const defaults = {{childName: {json.dumps(default[1])}}};
+      for (const [name, expected] of [['우리 딸','친구야'], ['', '친구야'], ['사용자 호칭','사용자 호칭']]) {{
+        const doc = migrateLegacyV1({{childName:name}}, null, null, day, defaults);
+        assert.equal(doc.preferences.childName, expected);
+        assert.equal(doc.afterSchoolSettings.childName, expected);
+      }}
     """
     run = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, timeout=20)
     assert run.returncode == 0
@@ -53,7 +58,14 @@ def _assert_release_graph(web, release):
         "audio/stamp.wav", "audio/paper.wav", "audio/ready.wav", "audio/ready-3.wav",
         "word-voice.js", "audio/word-voice.wav",
     }
-    assert required <= cached, f"Missing SW assets: {required - cached}"
+    required.update({"kidsnote_app_icon.svg", "manifest.json", "icon-192.png", "icon-512.png",
+                     "fonts/PretendardVariable.woff2"})
+    assert cached == required
+    published = {path.relative_to(web).as_posix() for path in web.rglob("*") if path.is_file()}
+    assert published == cached | {"index.html", "sw.js", "fonts/OFL-Pretendard.txt"}
+    assert 'data-supplies-enabled="true"' not in html
+    assert not re.search(r'<script[^>]+src="(?!\./)', html)
+    assert f'url("./word-pictures.png?release={release}")' in (web / "after_school.css").read_text("utf-8")
     for asset in cached:
         assert (web / asset).is_file(), asset
     # Follow imports recursively, including re-exports and dynamic imports in nested modules.
@@ -94,7 +106,7 @@ def _assert_release_graph(web, release):
 
 def test_integrated_release_graph_and_pages_bundle_stamping_are_consistent(tmp_path):
     web = ROOT / "web"
-    _assert_release_graph(web, "v42")
+    _assert_release_graph(web, "v43")
     workflow = (ROOT / ".github/workflows/deploy-pages.yml").read_text(encoding="utf-8")
     assert 'path: "_site"' in workflow
     assert 'text.replace(f"?release={template}", f"?release={release}")' in workflow

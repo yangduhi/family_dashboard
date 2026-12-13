@@ -1,15 +1,19 @@
-/** Optional local HTTP mirror. No state-store imports, timers or implicit resets.
+/** Optional local HTTP mirror. No state-store imports or implicit resets.
  * Inject storage.readDocument/readMirrorMetadata/writeMirrorMetadata and
+ * support an atomic synchronous updater in writeMirrorMetadata(metaOrUpdater).
  * restoreInitial({state, initializationToken, expectedRevision:0}). The latter
  * must check ownership + revision atomically and return {restored, document}.
  * validateDocument throws (or returns false) on invalid StateV2. An optional
  * migrateLegacyState(raw) returns StateV2 through the existing v1 migration.
- * Import this module as ./local_state_sync.js?release=v42.
+ * Import this module as ./local_state_sync.js?release=v43.
  */
 
 export function isLocalServerHost(hostname) {
-  return hostname === "localhost" || hostname === "127.0.0.1"
-    || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(hostname);
+  if (hostname === "localhost" || hostname === "127.0.0.1") return true;
+  const parts = hostname?.split(".");
+  if (parts?.length !== 4 || !parts.every(part => /^\d{1,3}$/.test(part) && Number(part) <= 255)) return false;
+  const [a, b] = parts.map(Number);
+  return a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
 }
 
 const revision = (value) => Number.isSafeInteger(value) && value >= 0;
@@ -24,7 +28,7 @@ const sameJSON = (a, b) => a === b || (object(a) && object(b)
 export function createLocalStateSync({
   storage, validateDocument, migrateLegacyState,
   fetchImpl = globalThis.fetch?.bind(globalThis), location = globalThis.location,
-  onStatus = () => {},
+  onStatus = () => {}, requestTimeoutMs = 10000,
 }) {
   let status = { available: false, paused: false, serverRevision: null, error: null };
   let bootPromise = null;
@@ -32,6 +36,8 @@ export function createLocalStateSync({
   let latest = null;
   let metadata = null;
   let latestLocalRevision = -1;
+  let resumePromise = null;
+  let resuming = false;
 
   const getStatus = () => ({ ...status });
   function publish(patch) {
@@ -57,9 +63,15 @@ export function createLocalStateSync({
   }
   const validMeta = (value) => object(value) && typeof value.paused === "boolean"
     && revision(value.serverRevision) && (value.reason === null || typeof value.reason === "string");
-  async function saveMeta(paused, serverRevision, reason = null) {
-    metadata = { paused, serverRevision, reason };
-    await storage.writeMirrorMetadata(clone(metadata));
+  async function saveMeta(paused, serverRevision, reason = null, expected = undefined, operationId = null) {
+    const next = { paused, serverRevision, reason, ...(operationId ? { operationId } : {}) };
+    await storage.writeMirrorMetadata(expected === undefined ? clone(next) : (previous) => {
+      if (!sameJSON(previous, expected)) {
+        throw Object.assign(new Error("REVISION_CONFLICT"), { code: "REVISION_CONFLICT" });
+      }
+      return clone(next);
+    });
+    metadata = next;
   }
   async function pause(error) {
     latest = null;
@@ -69,15 +81,32 @@ export function createLocalStateSync({
     return getStatus();
   }
   async function request(path, options = {}) {
-    const response = await fetchImpl(path, {
-      cache: "no-store", credentials: "same-origin", redirect: "error", ...options,
+    const controller = new AbortController();
+    let timer;
+    const timeout = new Promise((resolve, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error("MIRROR_UNAVAILABLE"));
+        controller.abort();
+      }, Number.isFinite(requestTimeoutMs) && requestTimeoutMs > 0 ? requestTimeoutMs : 10000);
     });
-    if (!response.ok) {
-      const code = { 400: "INVALID_STATE", 409: "REVISION_CONFLICT",
-        413: "PAYLOAD_TOO_LARGE", 500: "STATE_WRITE_FAILED" }[response.status];
-      throw new Error(code || "SERVER_UNAVAILABLE");
+    try {
+      // Include JSON decoding in the deadline. A response header alone does not
+      // settle the write; a late completion must never clear the persisted pause.
+      return await Promise.race([timeout, (async () => {
+        const response = await fetchImpl(path, {
+          cache: "no-store", credentials: "same-origin", redirect: "error", ...options,
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          const code = { 400: "INVALID_STATE", 409: "REVISION_CONFLICT",
+            413: "PAYLOAD_TOO_LARGE", 500: "STATE_WRITE_FAILED" }[response.status];
+          throw new Error(code || "SERVER_UNAVAILABLE");
+        }
+        return response.json();
+      })()]);
+    } finally {
+      clearTimeout(timer);
     }
-    return response.json();
   }
 
   function bootstrapLocalMirror({ eligibleForRestore = false, initializationToken = null } = {}) {
@@ -90,6 +119,7 @@ export function createLocalStateSync({
       }
       try {
         metadata = await storage.readMirrorMetadata();
+        const initialMetadata = clone(metadata);
         const hadMetadata = validMeta(metadata);
         if (hadMetadata) publish({ paused: metadata.paused, serverRevision: metadata.serverRevision,
           error: metadata.reason });
@@ -120,10 +150,11 @@ export function createLocalStateSync({
           await pause("MISSING_BASELINE");
           return { ...getStatus(), restored, document };
         }
-        await saveMeta(false, remote.serverRevision);
+        await saveMeta(false, remote.serverRevision, null, initialMetadata);
         publish({ serverRevision: remote.serverRevision, paused: false, error: null });
       } catch (error) {
-        await pause(error?.message === "INVALID_ENVELOPE" ? "INVALID_ENVELOPE" : "MIRROR_UNAVAILABLE");
+        await pause(["INVALID_ENVELOPE", "REVISION_CONFLICT"].includes(error?.message)
+          ? error.message : "MIRROR_UNAVAILABLE");
       }
       return { ...getStatus(), restored, document };
     })();
@@ -132,7 +163,7 @@ export function createLocalStateSync({
 
   async function drain() {
     await bootstrapLocalMirror();
-    while (latest && status.available && !status.paused) {
+    while (latest && status.available && !status.paused && !resuming) {
       const document = latest;
       latest = null;
       try {
@@ -143,7 +174,10 @@ export function createLocalStateSync({
         }
         // Persist uncertainty before sending. A closed tab must not silently resume
         // after the server accepted a write whose response the tab never received.
-        await saveMeta(true, status.serverRevision, "SYNC_IN_FLIGHT");
+        const operationId = Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)),
+          (byte) => byte.toString(16).padStart(2, "0")).join("");
+        await saveMeta(true, status.serverRevision, "SYNC_IN_FLIGHT", persisted, operationId);
+        const reservation = clone(metadata);
         const remote = envelope(await request("./api/v2/state", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ expectedServerRevision: status.serverRevision, state: document }),
@@ -151,11 +185,7 @@ export function createLocalStateSync({
         if (remote.serverRevision !== status.serverRevision + 1 || !sameJSON(remote.state, document)) {
           throw new Error("INVALID_ENVELOPE");
         }
-        const concurrent = await storage.readMirrorMetadata();
-        if (concurrent?.paused && concurrent.reason !== "SYNC_IN_FLIGHT") {
-          return await pause(concurrent.reason || "REVISION_CONFLICT");
-        }
-        await saveMeta(false, remote.serverRevision);
+        await saveMeta(false, remote.serverRevision, null, reservation);
         publish({ serverRevision: remote.serverRevision, error: null });
       } catch (error) {
         return await pause(["INVALID_STATE", "REVISION_CONFLICT", "PAYLOAD_TOO_LARGE",
@@ -167,39 +197,54 @@ export function createLocalStateSync({
   }
 
   function mirrorLatest(document) {
-    if (revision(document?.revision) && document.revision < latestLocalRevision) {
-      return flight || Promise.resolve(getStatus());
+    if (revision(document?.revision) && document.revision <= latestLocalRevision) {
+      return resumePromise || flight || Promise.resolve(getStatus());
     }
     latest = clone(document);
     if (revision(document?.revision)) latestLocalRevision = document.revision;
+    if (resuming) return resumePromise;
+    return startDrain();
+  }
+
+  function startDrain() {
     if (!flight) flight = drain().finally(() => {
       flight = null;
-      if (latest && status.available && !status.paused) return mirrorLatest(latest);
+      if (latest && status.available && !status.paused && !resuming) {
+        return startDrain();
+      }
     });
     return flight;
   }
 
-  async function syncNow() {
-    await bootstrapLocalMirror();
-    if (flight) await flight;
-    if (!status.available && isLocalServerHost(location?.hostname)) {
-      // Explicit recovery after an offline boot may recheck the capability;
-      // it never acquires eligibility to replace a local document.
-      bootPromise = null;
+  function syncNow() {
+    if (resumePromise) return resumePromise;
+    resuming = true;
+    resumePromise = (async () => {
       await bootstrapLocalMirror();
-    }
-    if (!status.available) return getStatus();
-    try {
-      const remote = envelope(await request("./api/v2/state"));
-      // Only this explicit parent action may replace the saved baseline/pause.
-      await saveMeta(false, remote.serverRevision);
-      publish({ paused: false, serverRevision: remote.serverRevision, error: null });
-      const current = await storage.readDocument();
-      latestLocalRevision = current.revision;
-      return await mirrorLatest(current);
-    } catch (error) {
-      return await pause(error?.message === "INVALID_ENVELOPE" ? "INVALID_ENVELOPE" : "MIRROR_UNAVAILABLE");
-    }
+      if (flight) await flight;
+      if (!status.available && isLocalServerHost(location?.hostname)) {
+        // Explicit recovery may recheck capability, never restoration eligibility.
+        bootPromise = null;
+        await bootstrapLocalMirror();
+      }
+      if (!status.available) return getStatus();
+      try {
+        const baseline = await storage.readMirrorMetadata();
+        const remote = envelope(await request("./api/v2/state"));
+        const current = validate(await storage.readDocument());
+        // Only this explicit parent action may replace the saved baseline/pause.
+        await saveMeta(false, remote.serverRevision, null, baseline);
+        publish({ paused: false, serverRevision: remote.serverRevision, error: null });
+        latest = null;
+        latestLocalRevision = current.revision - 1;
+        resuming = false;
+        return await mirrorLatest(current);
+      } catch (error) {
+        return await pause(["INVALID_ENVELOPE", "REVISION_CONFLICT"].includes(error?.message)
+          ? error.message : "MIRROR_UNAVAILABLE");
+      }
+    })().finally(() => { resuming = false; resumePromise = null; });
+    return resumePromise;
   }
 
   return { bootstrapLocalMirror, mirrorLatest, syncNow, getStatus };

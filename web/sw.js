@@ -1,5 +1,5 @@
 const CACHE_PREFIX = `family-dashboard:${self.registration.scope}:`;
-const CACHE_VERSION = "v42";
+const CACHE_VERSION = "v43";
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 const SHELL_ASSETS = [
   "./",
@@ -35,7 +35,8 @@ const SHELL_ASSETS = [
 ];
 const ROOT_URL = self.registration.scope;
 const INDEX_URL = new URL("./index.html", ROOT_URL).href;
-const versionedAsset = (url) => /\.(css|js|svg|wav|woff2)$/.test(url.pathname);
+const versionedAsset = (url) => /\.(css|js|svg|wav|woff2)$/.test(url.pathname)
+  || url.pathname.endsWith("/word-pictures.png");
 const SHELL_URLS = new Set(SHELL_ASSETS.map((path) => {
   const url = new URL(path, ROOT_URL);
   if (versionedAsset(url)) url.searchParams.set("release", CACHE_VERSION);
@@ -44,7 +45,7 @@ const SHELL_URLS = new Set(SHELL_ASSETS.map((path) => {
 const VERSION_MARKER = `<meta name="family-dashboard-release" content="${CACHE_VERSION}">`;
 
 async function isStaticResponse(url, response) {
-  if (!response.ok || response.redirected || response.url !== url ||
+  if (response.status !== 200 || response.redirected || response.url !== url ||
       /\bno-store\b/i.test(response.headers.get("cache-control") ?? "")) return false;
   const type = (response.headers.get("content-type") ?? "").split(";", 1)[0];
   const pathname = new URL(url).pathname;
@@ -66,8 +67,15 @@ self.addEventListener("install", (event) => {
         if (!await isStaticResponse(url, response)) throw new Error("Invalid shell asset");
         return [url, response];
       }));
+      const existed = await caches.has(CACHE_NAME);
       const cache = await caches.open(CACHE_NAME);
-      await Promise.all(assets.map(([url, response]) => cache.put(url, response)));
+      const writes = await Promise.allSettled(assets.map(([url, response]) => cache.put(url, response)));
+      const failed = writes.find(write => write.status === "rejected");
+      if (failed) {
+        // Reclaim only this installation's incomplete cache, after every write has settled.
+        if (!existed) await caches.delete(CACHE_NAME);
+        throw failed.reason;
+      }
       await self.skipWaiting();
     })()
   );

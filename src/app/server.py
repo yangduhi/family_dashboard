@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
 
-from .json_store import atomic_write_json
+from .json_store import atomic_write_json, decode_json
 from .state_v2 import MAX_BODY_BYTES, StateV2Error, StateV2Store
 
 SUPPORTED_THEMES = ("babyshark", "pororo", "tayo", "numberblocks", "numberblocks610", "carbot")
@@ -96,6 +96,8 @@ def validate_dashboard_state(payload: dict[str, Any]) -> dict[str, Any]:
     """Validate incoming dashboard state against contracts/api/dashboard_state.schema.json."""
     if not isinstance(payload, dict):
         raise ValueError("State payload must be a JSON object")
+    # Validate transport encoding before either the memory or disk commit.
+    json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
 
     defaults = default_dashboard_state()
     merged = {**defaults, **payload}
@@ -190,20 +192,28 @@ def make_handler(web_dir: Path, store: dict[str, Any], state_file: Path | None =
     v2_store = StateV2Store(state_v2_file)
     legacy_write_lock = threading.Lock()
     legacy_state_available = False
+    legacy_read_failed = False
     if "state" not in store:
-        if state_file and state_file.is_file():
+        if state_file is not None:
             try:
-                loaded = json.loads(state_file.read_text(encoding="utf-8"))
+                loaded = decode_json(state_file.read_text(encoding="utf-8"))
+                if not isinstance(loaded, dict) or set(loaded) != set(default_dashboard_state()):
+                    raise ValueError("Incomplete saved state")
                 store["state"] = validate_dashboard_state(loaded)
                 legacy_state_available = True
-            except (OSError, json.JSONDecodeError, ValueError):
+            except FileNotFoundError:
                 store["state"] = default_dashboard_state()
+            except (OSError, ValueError, RecursionError, OverflowError):
+                store["state"] = default_dashboard_state()
+                legacy_read_failed = True
         else:
             store["state"] = default_dashboard_state()
 
     def save_legacy(payload):
         nonlocal legacy_state_available
         with legacy_write_lock:
+            if legacy_read_failed:
+                raise StateV2Error(500, "STATE_READ_FAILED")
             previous = store["state"]
             candidate = {**previous, **payload}
             if isinstance(payload.get("customImages"), dict):
@@ -221,9 +231,13 @@ def make_handler(web_dir: Path, store: dict[str, Any], state_file: Path | None =
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
         def do_GET(self) -> None:
             req_path = urlparse(self.path).path
@@ -242,7 +256,10 @@ def make_handler(web_dir: Path, store: dict[str, Any], state_file: Path | None =
                 return
 
             if req_path == "/api/state":
-                self._send_json(200, store["state"])
+                if legacy_read_failed:
+                    self._send_json(500, {"ok": False, "error": "STATE_READ_FAILED"})
+                else:
+                    self._send_json(200, store["state"])
                 return
 
             if req_path == "/api/v2/state":
@@ -279,23 +296,18 @@ def make_handler(web_dir: Path, store: dict[str, Any], state_file: Path | None =
                 return
 
             try:
-                content_len = int(self.headers.get("Content-Length", "0"))
-            except ValueError:
-                self._send_json(400, {"ok": False, "error": "Invalid Content-Length header"})
-                return
-
-            if content_len <= 0 or content_len > 5_000_000:
-                self._send_json(400, {"ok": False, "error": "Request body empty or too large"})
-                return
-
-            raw = self.rfile.read(content_len)
-            try:
-                payload = json.loads(raw.decode("utf-8"))
+                raw = self._read_body()
+                if raw is None:
+                    return
+                payload = decode_json(raw.decode("utf-8"))
                 if not isinstance(payload, dict):
                     raise ValueError("State payload must be a JSON object")
                 validated = save_legacy(payload)
-            except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
-                self._send_json(400, {"ok": False, "error": str(exc)})
+            except (ValueError, RecursionError, OverflowError):
+                self._send_json(400, {"ok": False, "error": "INVALID_STATE"})
+                return
+            except StateV2Error as exc:
+                self._send_json(exc.status, {"ok": False, "error": exc.code})
                 return
 
             except OSError:
@@ -303,40 +315,53 @@ def make_handler(web_dir: Path, store: dict[str, Any], state_file: Path | None =
                 return
             self._send_json(200, validated)
 
+        def _reject_upload(self, status: int, code: str) -> None:
+            # Windows may reset the connection before the client receives the
+            # error if we close a socket with unread request bytes.
+            self._send_json(status, {"ok": False, "error": code})
+            try:
+                self.wfile.flush()
+                self.connection.shutdown(socket.SHUT_WR)
+                self.connection.settimeout(0.1)
+                deadline = time.monotonic() + 0.25
+                while time.monotonic() < deadline and self.rfile.read1(65536):
+                    pass
+            except OSError:
+                pass
+
+        def _read_body(self) -> bytes | None:
+            lengths = self.headers.get_all("Content-Length", [])
+            if (len(self.headers.get_all("Content-Type", [])) != 1
+                    or self.headers.get_content_type() != "application/json"
+                    or self.headers.get("Transfer-Encoding") is not None
+                    or len(lengths) != 1 or not re.fullmatch(r"[0-9]+", lengths[0])):
+                self._reject_upload(400, "INVALID_STATE")
+                return None
+            digits = lengths[0].lstrip("0") or "0"
+            if len(digits) > len(str(MAX_BODY_BYTES)) or int(digits) > MAX_BODY_BYTES:
+                self._reject_upload(413, "PAYLOAD_TOO_LARGE")
+                return None
+            length = int(digits)
+            if length == 0:
+                self._reject_upload(400, "INVALID_STATE")
+                return None
+            self.connection.settimeout(5)
+            try:
+                raw = self.rfile.read(length)
+            except OSError as exc:
+                raise StateV2Error(400, "INVALID_STATE") from exc
+            if len(raw) != length:
+                raise StateV2Error(400, "INVALID_STATE")
+            return raw
+
         def _post_v2(self) -> None:
             try:
-                if self.headers.get("Transfer-Encoding") is not None:
-                    raise StateV2Error(400, "INVALID_STATE")
-                lengths = self.headers.get_all("Content-Length", [])
-                if len(lengths) != 1 or not re.fullmatch(r"[0-9]+", lengths[0]):
-                    raise StateV2Error(400, "INVALID_STATE")
-                length = int(lengths[0])
-                if length > MAX_BODY_BYTES:
-                    # Windows can reset a socket closed with unread request bytes,
-                    # losing even an already-written 413. Send FIN, then give the
-                    # client a bounded interval to finish its rejected upload.
-                    self._send_json(413, {"ok": False, "error": "PAYLOAD_TOO_LARGE"})
-                    self.wfile.flush()
-                    self.connection.shutdown(socket.SHUT_WR)
-                    self.connection.settimeout(0.1)
-                    deadline = time.monotonic() + 0.25
-                    try:
-                        while length > 0 and time.monotonic() < deadline:
-                            chunk = self.rfile.read(min(length, 65536))
-                            if not chunk:
-                                break
-                            length -= len(chunk)
-                    except OSError:
-                        pass
+                raw = self._read_body()
+                if raw is None:
                     return
-                if length == 0:
-                    raise StateV2Error(400, "INVALID_STATE")
-                raw = self.rfile.read(length)
-                if len(raw) != length:
-                    raise StateV2Error(400, "INVALID_STATE")
-                payload = json.loads(raw.decode("utf-8"))
+                payload = decode_json(raw.decode("utf-8"))
                 result = v2_store.write(payload)
-            except (UnicodeError, ValueError, RecursionError):
+            except (ValueError, RecursionError, OverflowError):
                 self._send_json(400, {"ok": False, "error": "INVALID_STATE"})
             except StateV2Error as exc:
                 self._send_json(exc.status, {"ok": False, "error": exc.code})
@@ -402,7 +427,7 @@ def default_state_v2_file(project_root: Path) -> Path:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Family Dashboard local server for Galaxy Tab S7")
-    parser.add_argument("--host", default="0.0.0.0", help="Bind address (default: 0.0.0.0)")
+    parser.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8080, help="Listen port (default: 8080)")
     parser.add_argument(
         "--state-file",
@@ -425,9 +450,11 @@ def main(argv: list[str] | None = None) -> int:
                           state_v2_file=state_v2_file)
     actual_port = server.server_port
 
-    print(f"[family_dashboard] 서버 시작: http://127.0.0.1:{actual_port}")
-    for ip in _discover_lan_ips():
-        print(f"[갤럭시 탭 S7 접속 주소] http://{ip}:{actual_port}")
+    address = "127.0.0.1" if args.host == "0.0.0.0" else server.server_address[0]
+    print(f"[family_dashboard] 서버 시작: http://{address}:{actual_port}")
+    if args.host == "0.0.0.0":
+        for ip in _discover_lan_ips():
+            print(f"[갤럭시 탭 S7 접속 주소] http://{ip}:{actual_port}")
     print("종료하려면 Ctrl+C 를 누르세요.")
 
     try:

@@ -1,12 +1,12 @@
-import { getRoutine } from "./routines.js?release=v42";
-import { resolveUploadedImageMime, MAX_ZIP_ENTRY_BYTES } from "./media_store.js?release=v42";
-import * as assets from "./assets.js?release=v42";
-import { getRoutineSettings, seoulDateKey } from "./routine_state.js?release=v42";
-import { afterSchoolArt } from "./after_school_view.js?release=v42";
+import { getRoutine } from "./routines.js?release=v43";
+import { resolveUploadedImageMime, MAX_ZIP_ENTRY_BYTES } from "./media_store.js?release=v43";
+import * as assets from "./assets.js?release=v43";
+import { getRoutineSettings, seoulDateKey, storedImageUrl } from "./routine_state.js?release=v43";
+import { afterSchoolArt } from "./after_school_view.js?release=v43";
 import {
   loadRoutineMedia, clearRoutineMedia, importRoutineMedia, routineStepIds,
   selectRoutineMedia, resolveRoutineStepMedia,
-} from "./routine_media.js?release=v42";
+} from "./routine_media.js?release=v43";
 
 const SOURCE_LABEL = { "theme-fixed": "테마 고정 그림", "common-fixed": "공통 고정 그림", pool: "모음", default: "기본 내장 그림" };
 const ERROR_MESSAGE = {
@@ -21,7 +21,7 @@ export async function readRoutineFixedImage(file, slot, dom = globalThis.documen
   if (slot.startsWith("mascot") && (mime === "image/svg+xml" || /\.svgz?$/i.test(file.name))) {
     throw new Error("마스코트는 기본 그림을 사용하거나 PNG·JPG·GIF·WebP로 등록해 주세요.");
   }
-  if (file.size > MAX_ZIP_ENTRY_BYTES) throw new Error("이미지는 50MB 이하여야 합니다.");
+  if (!file.size || file.size > MAX_ZIP_ENTRY_BYTES) throw new Error("이미지는 0바이트 초과, 50MB 이하여야 합니다.");
   if (["image/gif", "image/webp", "image/svg+xml"].includes(mime) && file.size > 900_000) {
     throw new Error("900KB 초과 이미지는 행동 그림 모음에 추가해 주세요.");
   }
@@ -31,13 +31,13 @@ export async function readRoutineFixedImage(file, slot, dom = globalThis.documen
     reader.onerror = reader.onabort = () => reject(new Error("이미지 파일을 읽을 수 없습니다."));
     reader.readAsDataURL(file);
   });
-  if (["image/gif", "image/webp", "image/svg+xml"].includes(mime)) return url;
   const image = await new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error("이미지 디코딩에 실패했습니다."));
     img.src = url;
   });
+  if (["image/gif", "image/webp", "image/svg+xml"].includes(mime)) return url;
   if (mime === "image/png" && Math.max(image.width, image.height) <= 512 && file.size <= 900_000) return url;
   const scale = Math.min(1, 512 / Math.max(image.width, image.height));
   const canvas = dom.createElement("canvas");
@@ -71,6 +71,7 @@ export function createRoutineSettings({
   const tabs = [...dialog.querySelectorAll("[data-editor-routine]")];
   let editorRoutineId = getContext().routineId;
   let generation = 0;
+  let mediaRenderTicket = 0;
   let pending = Promise.resolve(true);
   let statusVersion = 0;
   let activeOperation = 0;
@@ -202,7 +203,8 @@ export function createRoutineSettings({
   }
 
   function preview(parent, resolved, title) {
-    if (resolved.url) {
+    const url = resolved.source === "pool" && urls.has(resolved.url) ? resolved.url : storedImageUrl(resolved.url);
+    if (url) {
       const image = dom.createElement("img");
       image.className = "routine-image-preview";
       image.alt = `${title} 미리보기`;
@@ -212,14 +214,15 @@ export function createRoutineSettings({
         if (!image.isConnected) return;
         const still = dom.createElement("canvas");
         still.className = image.className;
-        still.width = Math.min(512, image.naturalWidth) || 1;
-        still.height = Math.max(1, Math.round(still.width * image.naturalHeight / (image.naturalWidth || 1)));
+        const scale = Math.min(1, 512 / Math.max(image.naturalWidth, image.naturalHeight, 1));
+        still.width = Math.max(1, Math.round(image.naturalWidth * scale));
+        still.height = Math.max(1, Math.round(image.naturalHeight * scale));
         still.setAttribute("role", "img");
         still.setAttribute("aria-label", image.alt);
         try { still.getContext("2d").drawImage(image, 0, 0, still.width, still.height); image.replaceWith(still); }
         catch { image.hidden = true; }
       };
-      image.src = resolved.url;
+      image.src = url;
       parent.append(image);
     }
     const source = dom.createElement("p");
@@ -230,10 +233,16 @@ export function createRoutineSettings({
   }
 
   async function refreshMedia(target) {
+    const ticket = ++mediaRenderTicket;
     const pool = await media.loadRoutineMedia(target);
-    if (!isVisible(target)) return;
+    if (!isVisible(target) || ticket !== mediaRenderTicket) return;
     releaseUrls();
     const document = getDocument();
+    const safeImages = (images) => Object.fromEntries(Object.entries(images || {}).map(([key, value]) => [key, storedImageUrl(value)]));
+    const displayDocument = { ...document,
+      preferences: { ...document.preferences, customImages: safeImages(document.preferences?.customImages) },
+      afterSchoolImages: safeImages(document.afterSchoolImages),
+      afterSchoolImagesByTheme: { [target.themeId]: safeImages(document.afterSchoolImagesByTheme?.[target.themeId]) } };
     const settings = getRoutineSettings(document, target.routineId);
     const run = document.days?.[target.dateKey]?.[target.routineId];
     const grid = byId("media-pool-grid");
@@ -246,7 +255,7 @@ export function createRoutineSettings({
     for (const step of steps) {
       const records = pool[step.id] || [];
       const selectedId = run?.mediaSelectionByTheme?.[target.themeId]?.[step.id];
-      const resolved = resolveRoutineStepMedia({ document, ...target, stepId: step.id, pool: records, selectedId,
+      const resolved = resolveRoutineStepMedia({ document: displayDocument, ...target, stepId: step.id, pool: records, selectedId,
         defaultUrl: defaultImage(target.routineId, step.id), createObjectURL: (blob) => {
           const url = URL.createObjectURL(blob); urls.add(url); return url;
         } });
@@ -373,25 +382,36 @@ export function createRoutineSettings({
 
   async function importFiles(target, files) {
     if (isVisible(target)) note("파일을 확인하고 저장하는 중...", "media-pool-status");
-    const result = await media.importRoutineMedia({
+    let failure;
+    let result;
+    try { result = await media.importRoutineMedia({
       ...target,
       files,
       onProgress: ({ saved }) => {
         if (isVisible(target)) note(`저장 중... ${saved}개 완료`, "media-pool-status");
       },
-    });
+    }); } catch (error) {
+      if (!error.importResult) throw error;
+      failure = error;
+      result = error.importResult;
+    }
     const themes = Object.keys(result.byTheme || {}).filter((themeId) => result.byTheme[themeId] > 0);
-    for (const themeId of themes.length ? themes : [target.themeId]) {
+    for (const themeId of themes) {
       const imported = { ...target, themeId, expectedRevision: getDocument().revision };
       await updateSelection(imported);
       await onMediaChange(imported, { reason: "upload" });
     }
     if (isVisible(target)) {
       await render();
-      note(`${result.saved}개 저장 · 미분류 ${result.unclassified}개`, "media-pool-status");
+      note(`${result.saved}개 저장 · 미분류 ${result.unclassified}개${failure ? " · 가져오기 중단: 나머지 파일을 확인해 주세요." : ""}`, "media-pool-status");
       const summary = byId("media-upload-summary");
       summary.textContent = Object.keys(assets.THEMES).map((themeId) => `${assets.THEMES[themeId].name} ${result.byTheme?.[themeId] || 0}개`).join(" · ");
       summary.hidden = false;
+    }
+    if (failure) { failure.commandType = "importMedia"; throw failure; }
+    if (saveError?.commandType === "importMedia" && activeErrorVersion === errorVersion) {
+      saveError = null;
+      if (isVisible(target)) note("그림을 저장했습니다.");
     }
   }
 
@@ -442,7 +462,7 @@ export function createRoutineSettings({
     byId("mirror-status").textContent = typeof mirror === "string" ? mirror : mirror?.message
       || (mirror?.paused ? `서버 사본 전송을 중지했습니다 (${mirror.error || "충돌 확인 필요"}). 기기 자료는 유지됩니다.`
         : mirror?.available ? `서버 사본 리비전: ${mirror.serverRevision ?? "확인 중"}` : "이 기기의 저장 자료를 사용합니다.");
-    byId("btn-retry-mirror").hidden = !mirror?.available || !(mirror.paused || mirror.error || mirror.retryable || mirror.conflict || mirror.status === "conflict" || mirror.status === "error");
+    byId("btn-retry-mirror").hidden = !(mirror?.retryable ?? (mirror?.available && mirror.paused));
     try { await refreshMedia(target); }
     catch (error) { if (isVisible(target)) note(error.message, "media-pool-status"); }
   }

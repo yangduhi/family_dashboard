@@ -9,12 +9,14 @@ import shutil
 import subprocess
 import threading
 import zipfile
+from datetime import datetime
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
 import pytest
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, FormatChecker
+from playwright.sync_api import expect, sync_playwright
 
 from app.server import (
     FIXED_LOCATION,
@@ -76,6 +78,7 @@ def test_schema_contract_alignment() -> None:
                 **base,
                 "theme": "pororo",
                 "childName": "서연",
+                "lastStampedDate": "2026-11-21",
                 "schoolLabel": "유치원",
                 "stepsCompleted": [True, True, False, False],
                 "soundEnabled": False,
@@ -220,7 +223,7 @@ def test_web_ui_contracts_and_js_logic() -> None:
 
     # Relative PWA paths for subpath HTTPS hosting (GitHub Pages / Cloudflare Pages)
     release = re.search(r'^const CACHE_VERSION = "([^"]+)";$', sw_js, re.M)[1]
-    assert release == "v42"
+    assert release == "v43"
     assert 'href="./manifest.json"' in html
     assert f'href="./styles.css?release={release}"' in html
     assert f'src="./app.js?release={release}"' in html
@@ -256,14 +259,13 @@ import assert from 'node:assert/strict';
 import {{
   UNDO_HOLD_MS,
   PARENT_HOLD_MS,
-  normalizeDailyState,
   computeCountdown,
-  resolveUploadedImageMime,
   resolveThemeMascotUrl,
   resolveThemeStampUrl,
 }} from {json.dumps(app_url)};
 import {{getRunView, migrateLegacyV1, reduceRoutineCommand}} from {json.dumps((root / "web/routine_state.js").resolve().as_uri())};
 import {{
+  resolveUploadedImageMime,
   buildMediaRecordId,
   classifyMediaPath,
   parseZipEntries,
@@ -282,12 +284,15 @@ const yesterday = {{
   lastStampedDate: '2026-11-17',
   location: {{ id: 'seoul', name: '서울 중구', lat: 37.5665, lon: 126.978 }},
 }};
-const todayReset = normalizeDailyState(yesterday, '2026-11-18');
-assert.deepEqual(todayReset.stepsCompleted, [false, false, false, false]);
-assert.equal(todayReset.lastStampedDate, '2026-11-18');
-assert.equal(todayReset.theme, 'pororo');
-assert.equal(todayReset.childName, '친구야');
-assert.deepEqual(todayReset.location, {{
+const context = {{ dateKey: '2026-11-18', routineId: 'morning' }};
+let doc = migrateLegacyV1(yesterday, null, null, context.dateKey);
+assert.deepEqual(doc.days[context.dateKey].morning.steps, {{
+  step1:"pending", step2:"pending", step3:"pending", step4:"pending"
+}});
+assert.deepEqual(doc.days[yesterday.lastStampedDate].morning.doneOrder, ['step1', 'step2']);
+assert.equal(doc.preferences.theme, 'pororo');
+assert.equal(doc.preferences.childName, '친구야');
+assert.deepEqual(doc.preferences.location, {{
   id: 'gangdong-sangil',
   name: '서울 강동구 상일동',
   lat: 37.5566,
@@ -295,8 +300,6 @@ assert.deepEqual(todayReset.location, {{
 }});
 
 // 2. Strict single-active-step stamp & undo guard
-const context = {{ dateKey: '2026-11-18', routineId: 'morning' }};
-let doc = migrateLegacyV1(yesterday, null, null, context.dateKey);
 const command = (type, payload) => reduceRoutineCommand(doc, {{ context, expectedRevision: doc.revision, type, payload }}).document;
 assert.equal(getRunView(doc, context).activeStepId, 'step1');
 assert.throws(() => command('complete', {{stepId: 'step3'}}), error => error.code === 'INVALID_COMMAND');
@@ -429,6 +432,77 @@ assert.equal(resolveThemeMascotUrl({{ theme: 'pororo', customImages: {{}} }}), n
     assert proc.returncode == 0, f"JS module unit tests failed:\n{proc.stderr}\n{proc.stdout}"
 
 
+def _check_browser_connections(base, root, html, day):
+    """Exercise the actual app. Only the family gateway and external network are isolated."""
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(service_workers="block", has_touch=True, timezone_id="Asia/Seoul")
+        page.clock.install(time=datetime.fromisoformat(day + "T09:00:00+09:00"))
+        page.route("https://**/*", lambda route: route.abort())
+        page.set_default_timeout(10000)
+        state_url = base + "/api/v2/state"
+        with page.expect_response(base + "/api/health") as health, page.expect_response(state_url) as read:
+            page.goto(base + "/")
+        for response in (health.value, read.value):
+            assert response.request.method == "GET" and response.status == 200
+            assert response.headers["cache-control"] == "no-store"
+            assert response.headers["content-type"].startswith("application/json")
+        assert health.value.json()["stateApiVersions"] == [1, 2]
+        assert health.value.json()["legacyStateAvailable"] is True
+        assert read.value.json() == {"serverRevision": 0, "state": None}
+        expect(page.locator("html")).to_have_attribute("data-theme", "pororo")
+        # Restore from v1, commit through the UI, then compare the v2 HTTP copy and disk.
+        with page.expect_response(lambda r: r.url == state_url and r.request.method == "POST") as write:
+            page.locator('#cards-grid [aria-current="step"] button').tap()
+        response = write.value
+        assert response.status == 200 and response.headers["cache-control"] == "no-store"
+        posted = response.request.post_data_json
+        assert posted["expectedServerRevision"] == 0
+        saved = response.json()
+        assert saved == {"serverRevision": 1, "state": posted["state"]}
+        schema = json.loads((root / "contracts/api/dashboard_state_v2.schema.json").read_text("utf-8"))
+        Draft202012Validator(schema, format_checker=FormatChecker()).validate(saved["state"])
+        order = saved["state"]["days"][day]["morning"]["doneOrder"]
+        assert order == ["step1", "step2", "step3"]
+        with page.expect_response(state_url) as reread:
+            page.reload()
+        assert reread.value.request.method == "GET" and reread.value.json() == saved
+        expect(page.locator('[data-step-id="step3"]')).to_have_attribute("data-step-state", "done")
+        page.close()
+
+        page = browser.new_page(service_workers="block", has_touch=True)
+        page.clock.install(time=datetime.fromisoformat("2026-11-21T07:00:00+09:00"))
+        page.set_default_timeout(10000)
+        page.route("https://**/*", lambda route: route.abort())
+        family_html = html.replace("<html ", '<html data-supplies-enabled="true" ', 1)
+        page.route(base + "/", lambda route: route.fulfill(content_type="text/html", body=family_html))
+        today = base + "/api/supplies/today"
+        login = base + "/api/supplies/login"
+        headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+        page.route(today, lambda route: route.fulfill(status=401, headers=headers, json={"error": "UNAUTHORIZED"}))
+        page.route(login, lambda route: route.fulfill(status=303, headers={**headers, "Location": "/"}, body=""))
+        with page.expect_response(today) as expired:
+            page.goto(base + "/")
+        assert expired.value.status == 401 and expired.value.request.method == "GET"
+        assert expired.value.request.headers["accept"] == "application/json"
+        page.locator("#supplies-button").tap()
+        with page.expect_response(login) as redirect:
+            page.locator("#supplies-dialog-login").tap()
+        assert redirect.value.request.method == "GET" and redirect.value.status == 303
+        assert redirect.value.headers["cache-control"] == "no-store"
+        expect(page).to_have_url(base + "/")
+        fixture = json.loads((root / "tests/fixtures/supplies-today.json").read_text("utf-8"))
+        fixture["items"][0]["label"] = "합성 준비 항목"
+        page.route(today, lambda route: route.fulfill(headers=headers, json=fixture))
+        with page.expect_response(today) as recovered:
+            page.reload()
+        assert recovered.value.status == 200 and recovered.value.request.method == "GET"
+        page.locator("#supplies-button").tap()
+        expect(page.locator("#supplies-dialog")).to_contain_text("합성 준비 항목")
+        browser.close()
+        return saved
+
+
 def test_fullstack_loopback_http_and_ui(tmp_path: Path) -> None:
     root = Path(__file__).resolve().parents[1]
     srv = start_server(root / "web", store={"items": ["seed"]}, port=0,
@@ -475,6 +549,7 @@ def test_fullstack_loopback_http_and_ui(tmp_path: Path) -> None:
                 **state,
                 "theme": "pororo",
                 "childName": "서연",
+                "lastStampedDate": "2026-11-21",
                 "stepsCompleted": [True, True, False, False],
             }
         ).encode("utf-8")
@@ -510,6 +585,9 @@ def test_fullstack_loopback_http_and_ui(tmp_path: Path) -> None:
         with pytest.raises(HTTPError) as exc_info:
             opener.open(bad_req, timeout=5)
         assert exc_info.value.code == 400
+        assert json.loads(opener.open(base + "/api/state", timeout=5).read()) == partial
+        mirror = _check_browser_connections(base, root, html, partial["lastStampedDate"])
+        assert json.loads((tmp_path / "state-v2.json").read_text("utf-8")) == mirror
         assert json.loads(opener.open(base + "/api/state", timeout=5).read()) == partial
     finally:
         srv.shutdown()
@@ -555,6 +633,31 @@ def test_fullstack_loopback_http_and_ui(tmp_path: Path) -> None:
                             "status": "PASS",
                             "endpoint": "POST /api/state",
                             "detail": "Validated state update & 400 guard verified",
+                        },
+                        {
+                            "feature_id": "FEAT-004", "stage": "API_CALL", "label": "Browser v2 capability",
+                            "status": "PASS", "endpoint": "GET /api/health",
+                            "detail": "App GET 200, no-store, v2 advertised and saved v1 available",
+                        },
+                        {
+                            "feature_id": "FEAT-004", "stage": "API_CALL", "label": "Browser mirror read",
+                            "status": "PASS", "endpoint": "GET /api/v2/state",
+                            "detail": "Empty mirror, then same document on reload with committed stamp",
+                        },
+                        {
+                            "feature_id": "FEAT-004", "stage": "SERVER_STORAGE", "label": "Browser mirror write",
+                            "status": "PASS", "endpoint": "POST /api/v2/state",
+                            "detail": "UI stamp, POST 200, schema, revision, persisted v2 and v1 isolation",
+                        },
+                        {
+                            "feature_id": "FEAT-002", "stage": "API_CALL", "label": "Authenticated family backend",
+                            "status": "NOT_RUN", "endpoint": "GET /api/supplies/today",
+                            "detail": "Live private service out of scope. Local _check_browser_connections passed 401 and 200 recovery.",
+                        },
+                        {
+                            "feature_id": "FEAT-002", "stage": "API_CALL", "label": "Authenticated family login",
+                            "status": "NOT_RUN", "endpoint": "GET /api/supplies/login",
+                            "detail": "Live login out of scope. Local _check_browser_connections passed link tap and 303 to root.",
                         },
                     ]
                 }

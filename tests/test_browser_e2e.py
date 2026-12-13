@@ -47,7 +47,7 @@ MOCK_AIR_JSON = {
 def dashboard_server(state_file: Path):
     web = Path(__file__).resolve().parents[1] / "web"
     with start_server(web, state_file=state_file) as server:
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.025}, daemon=True)
         thread.start()
         try:
             yield f"http://127.0.0.1:{server.server_port}/"
@@ -856,7 +856,23 @@ def test_theme_png_and_zip_on_tablet_and_offline(
 
             images = page.locator(".step-art img")
             expect(images.first).to_have_attribute("src", re.compile(r"^blob:"))
+            # A rejected replacement must leave the working GIF and selection intact.
+            before_bad_zip = _read_v2_document(page)
             batch_input.set_input_files(broken_zip)
+            expect(page.locator("#media-pool-status")).to_contain_text("가져오기 중단")
+            assert _read_v2_document(page) == before_bad_zip
+            expect(images.first).to_have_attribute("src", re.compile(r"^blob:"))
+            # Also exercise the PNG fallback for a damaged GIF already in an old database.
+            assert page.evaluate("""async ({theme, expected}) => {
+              const media = await import('./media_store.js?release=v43');
+              const [saved] = (await media.loadMediaPoolByTheme())[theme].step1;
+              const bytes = new Uint8Array(await saved.blob.arrayBuffer());
+              if (btoa(String.fromCharCode(...bytes)) !== expected) return false;
+              await media.putMediaItems([{...saved, blob: new Blob(['invalid GIF'], {type:'image/gif'})}]);
+              return true;
+            }""", {"theme": theme, "expected": base64.b64encode(TINY_GIF_BYTES).decode()})
+            page.reload()
+            _open_parent_dialog_by_touch(page)
             expect(images.first).to_have_attribute("src", shared_png)
             batch_input.set_input_files(zip_path)
             expect(images.first).to_have_attribute("src", re.compile(r"^blob:"))
@@ -1226,3 +1242,115 @@ def test_stamp_feedback_timing_preferences_and_offline(tmp_path: Path) -> None:
             assert page.evaluate("speechCount") == 0
             context.close()
             browser.close()
+
+
+def test_private_image_references_never_start_requests(tmp_path):
+    with dashboard_server(tmp_path / "v1.json") as origin, sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(service_workers="block")
+        requests = []
+        page.on("request", lambda r: requests.append(r.resource_type) if "/untrusted-" in r.url else None)
+        page.route("https://**/*", lambda route: route.abort())
+        page.add_init_script("""localStorage.setItem('family_dashboard_state_v1', JSON.stringify({
+            customImages: {mascot_babyshark:'https://example.invalid/untrusted-mascot',
+              step1:'/untrusted-step',stamp:'https://example.invalid/untrusted-stamp'}
+        }))""")
+        page.clock.install()
+        page.goto(origin)
+        expect(page.locator("#cards-grid .step-card")).to_have_count(4)
+        expect(page.locator('[data-step-id="step1"] .step-art svg')).to_be_visible()
+        page.locator("#parent-lock-btn").focus()
+        page.keyboard.down("Space")
+        page.clock.fast_forward(3010)
+        page.keyboard.up("Space")
+        expect(page.locator("#parent-dialog .image-slot-card").first).to_be_visible()
+        assert page.evaluate("""async () => {
+            const version = document.querySelector('meta[name="family-dashboard-release"]').content;
+            const {readState} = await import('./routine_store.js?release='+version);
+            return (await readState()).preferences.customImages.step1;
+        }""") == "/untrusted-step"
+        assert not requests
+        browser.close()
+
+
+def test_morning_weather_rejects_ambiguous_hours_units_and_invalid_cache(tmp_path):
+    with dashboard_server(tmp_path / "v1.json") as origin, sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(service_workers="block")
+        page.clock.install(time=datetime(2026, 12, 7, 0, 10, tzinfo=timezone.utc))
+        page.route("https://**/*", lambda route: route.abort())
+        forecast = {
+            "current_units": {"temperature_2m": "°F"},
+            "current": {"time": "2026-12-07T09:00", "temperature_2m": 47, "weather_code": 0},
+            "daily": {"time": ["2026-12-07"] * 2, "temperature_2m_min": [1, 2]},
+            "hourly": {"time": ["2026-12-07T09:00"] * 2 + ["2026-12-07T12:00", "2026-12-07T16:00"],
+                       "temperature_2m": [12, 13, 0, 4], "apparent_temperature": [8, 9, 0, 0],
+                       "precipitation_probability": [30, 35, 0, 0]},
+        }
+        page.route("https://api.open-meteo.com/**", lambda route: route.fulfill(json=forecast))
+        page.route("https://air-quality-api.open-meteo.com/**", lambda route: route.fulfill(json={
+            "current": {"time": "2026-12-07T09:00", "pm10": 0, "pm2_5": 5},
+            "current_units": {"pm2_5": "mg/m³"},
+        }))
+        page.goto(origin)
+        expect(page.locator("#weather-cond")).to_have_text("맑음")
+        expect(page.locator("#weather-temp")).to_be_hidden()
+        expect(page.locator("#air-grade")).to_have_text("확인 불가")
+        expect(page.locator("#air-pm25")).to_be_hidden()
+        expect(page.locator("#weather-range")).to_be_hidden()
+        expect(page.locator("#hourly-strip strong")).to_have_text(["—", "0°", "—", "—"])
+        expect(page.locator("#commute-09 [data-feels]")).to_have_text("미확인")
+        expect(page.locator("#commute-16 [data-rain]")).to_have_text("0%")
+        page.evaluate("""() => {
+          const key='family_dashboard_weather_cache_v2', cache=JSON.parse(localStorage.getItem(key));
+          cache.commute[16].rain=140; cache.hourly[2]=900; cache.tempC=-500;
+          localStorage.setItem(key,JSON.stringify(cache));
+        }""")
+        page.unroute("https://api.open-meteo.com/**")
+        page.reload()
+        expect(page.locator("#weather-source")).to_be_visible()
+        expect(page.locator("#commute-16 [data-rain]")).to_have_text("미확인")
+        expect(page.locator("#hourly-strip strong")).to_have_text(["—", "0°", "—", "—"])
+        expect(page.locator("#weather-temp")).to_be_hidden()
+        browser.close()
+
+
+def test_settings_resume_after_unreachable_mirror_on_reload(tmp_path):
+    with dashboard_server(tmp_path / "v1.json") as origin, sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(service_workers="block", has_touch=True)
+        page.route("https://**/*", lambda route: route.abort())
+        page.clock.install(time=datetime.fromisoformat("2026-12-07T08:00:00+09:00"))
+        page.set_default_timeout(10000)
+        copies = []
+        endpoint = origin + "api/v2/state"
+        page.on("request", lambda r: copies.append(r.method) if r.url == endpoint else None)
+        page.goto(origin)
+        metadata = """async (paused) => {
+          const v = document.querySelector('meta[name="family-dashboard-release"]').content;
+          const store = await import('./routine_store.js?release='+v);
+          return (await store.readMirrorMeta())?.paused === paused;
+        }"""
+        page.wait_for_function(metadata, arg=False)
+        page.route(origin + "api/health", lambda route: route.abort())
+        page.reload()
+        page.wait_for_function(metadata, arg=True)
+        page.locator(".stamp-cta-btn").tap()
+        expect(page.locator('[data-step-id="step1"]')).to_have_attribute("data-step-state", "done")
+        page.locator("#parent-lock-btn").focus()
+        page.keyboard.down("Space")
+        page.clock.fast_forward(3010)
+        page.keyboard.up("Space")
+        expect(page.locator("#parent-dialog")).to_be_visible()
+        assert copies == ["GET"]
+        page.unroute(origin + "api/health")
+        retry = page.locator("#btn-retry-mirror")
+        expect(retry).to_be_visible()
+        with page.expect_response(lambda r: r.url == endpoint and r.request.method == "POST") as written:
+            retry.tap()
+        assert written.value.status == 200
+        expect(retry).to_be_hidden()
+        page.wait_for_function(metadata, arg=False)
+        assert copies.count("POST") == 1
+        assert page.request.get(endpoint).json()["state"]["days"]["2026-12-07"]["morning"]["doneOrder"] == ["step1"]
+        browser.close()
