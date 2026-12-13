@@ -185,7 +185,16 @@
 
   <dialog id="parent-dialog" class="parent-dialog" closedby="closerequest" aria-labelledby="parent-dialog-title">
     <div class="dialog-head">
-      <h2 id="parent-dialog-title">부모 설정</h2>
+      <div class="settings-title">
+        <h2 id="parent-dialog-title">부모 설정</h2>
+        <span id="shell-status" role="status" aria-atomic="true">확인 중…</span>
+        <small id="shell-release" class="status-note"></small>
+      </div>
+      <button type="button" id="shell-check" aria-label="버전 다시 확인" title="버전 다시 확인">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/>
+        </svg>
+      </button>
       <button type="button" id="btn-close-dialog" class="dialog-close-btn">닫기</button>
     </div>
 
@@ -194,7 +203,6 @@
       <button type="button" id="routine-tab-after-school" role="tab" data-editor-routine="after_school" aria-controls="routine-panel-after-school" aria-selected="false" tabindex="-1">하원</button>
     </div>
     <div class="dialog-body">
-      <small id="shell-release" class="status-note"></small>
       <section class="setting-section" id="supplies-details" aria-labelledby="supplies-details-title" hidden>
         <h3 id="supplies-details-title">키즈노트 당일 준비물</h3>
         <p id="supplies-status" role="status"></p>

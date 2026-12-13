@@ -200,6 +200,9 @@ def test_public_pages_shell_never_exposes_private_controls_or_requests(tmp_path)
                 page.clock.fast_forward(3100)
                 page.mouse.up()
                 expect(page.locator("#parent-dialog")).to_be_visible()
+                expect(page.locator("#shell-release")).to_have_text("공개 보드 · v43")
+                expect(page.locator("#shell-status")).to_have_text("최신 버전")
+                expect(page.locator("#shell-status")).to_be_in_viewport()
                 expect(page.locator("#supplies-details")).to_be_hidden()
                 expect(page.locator("#supplies-login")).to_be_hidden()
                 page.locator('[data-theme-choice="babyshark"]').click()
@@ -1232,6 +1235,8 @@ def test_installed_family_profile_updates_without_mixing_shell_files(tmp_path):
                 return
             if location.path == "/sw.js":
                 body = (Path(self.directory) / "sw.js").read_bytes()
+                if release.get("login_html") and self.headers.get("Sec-Fetch-Dest") != "serviceworker":
+                    body = b"<html>Sign in</html>"
                 self.send_response(200)
                 self.send_header("Content-Type", "text/javascript")
                 self.send_header("Cache-Control", "no-store")
@@ -1268,6 +1273,29 @@ def test_installed_family_profile_updates_without_mixing_shell_files(tmp_path):
             except Exception as error:
                 raise AssertionError(f"Synthetic shell installation: {shell_types}; page errors: {errors}") from error
             expect(page.locator("#supplies-button")).to_be_enabled()
+            status = page.locator("#shell-status")
+
+            def open_settings():
+                # A fresh navigation can expose the release meta before the editor is wired.
+                expect(page.locator("#shell-release")).to_have_text(re.compile(r"가족 보드 · test-(old|next)"))
+                page.locator("#parent-lock-btn").focus()
+                page.keyboard.down("Space")
+                page.clock.fast_forward(3010)
+                page.keyboard.up("Space")
+                expect(page.locator("#parent-dialog")).to_be_visible()
+
+            open_settings()
+            expect(page.locator("#shell-release")).to_have_text("가족 보드 · test-old")
+            expect(status).to_have_text("최신 버전")
+            context.set_offline(True)
+            expect(status).to_contain_text("오프라인")
+            release["login_html"] = True
+            context.set_offline(False)
+            expect(status).to_have_text("확인 불가")
+            release["login_html"] = False
+            page.get_by_role("button", name="버전 다시 확인").click()
+            expect(status).to_have_text("최신 버전")
+            page.locator("#btn-close-dialog").click()
             page.evaluate("""async () => {
               const stateKey = 'family_dashboard_state_v1';
               localStorage.setItem(stateKey, JSON.stringify({...JSON.parse(localStorage.getItem(stateKey) || '{}'), childName:'테스트 별명'}));
@@ -1288,6 +1316,9 @@ def test_installed_family_profile_updates_without_mixing_shell_files(tmp_path):
             revision = page.locator('meta[name="family-dashboard-release"]')
             expect(revision).to_have_attribute("content", "test-old")
             expect(page.locator("#supplies-button")).to_be_enabled()
+            open_settings()
+            expect(status).to_have_text("업데이트 필요")
+            page.locator("#btn-close-dialog").click()
             expect(page.locator("#shell-update")).to_be_hidden()
             assert not errors
 
@@ -1296,8 +1327,15 @@ def test_installed_family_profile_updates_without_mixing_shell_files(tmp_path):
             # A retry on a continuously open board also covers a reconnect during a failed install.
             page.clock.fast_forward(5 * 60 * 1000)
             expect(page.locator("#shell-update")).to_be_visible()
+            open_settings()
+            expect(status).to_have_text("새 버전 준비 완료")
+            page.locator("#btn-close-dialog").click()
             page.locator("#shell-update").tap()
             expect(revision).to_have_attribute("content", "test-next")
+            open_settings()
+            expect(status).to_have_text("최신 버전")
+            expect(page.locator("#shell-release")).to_have_text("가족 보드 · test-next")
+            page.locator("#btn-close-dialog").click()
             expect(page.locator("#supplies-button")).to_be_enabled()
             assert page.evaluate("""async () => {
               const state = JSON.parse(localStorage.getItem('family_dashboard_state_v1'));

@@ -276,6 +276,107 @@ function setupClockExpansion(face) {
 }
 
 
+function setupShellUpdates({ html, parentDialog }) {
+  const release = document.querySelector('meta[name="family-dashboard-release"]')?.content;
+  const boardName = html.dataset.suppliesEnabled === "true" ? "가족 보드" : "공개 보드";
+  const status = document.getElementById("shell-status");
+  const checkButton = document.getElementById("shell-check");
+  const updateButton = document.getElementById("shell-update");
+  document.getElementById("shell-release").textContent = release ? `${boardName} · ${release}` : boardName;
+
+  function show(text, state = "unknown") {
+    status.textContent = text;
+    status.dataset.state = state;
+    checkButton.disabled = state === "checking";
+  }
+
+  if (!release || !("serviceWorker" in navigator) || !location.protocol.startsWith("http")) {
+    show("확인 불가");
+    checkButton.hidden = true;
+    return () => {};
+  }
+  const worker = navigator.serviceWorker;
+  let registration;
+  let pending;
+
+  function installedVersion(controller) {
+    return new Promise((resolve) => {
+      if (!controller) return resolve(null);
+      const channel = new MessageChannel();
+      const timer = setTimeout(() => finish(null), 2000);
+      function finish(value) {
+        clearTimeout(timer);
+        channel.port1.close();
+        resolve(typeof value === "string" && /^[a-z0-9-]{1,40}$/.test(value) ? value : null);
+      }
+      channel.port1.onmessage = ({ data }) => finish(data);
+      controller.postMessage("family-dashboard-release", [channel.port2]);
+    });
+  }
+
+  // Root navigation may return the installed HTML even with no-store. The worker
+  // script itself is outside the app cache on both deployment paths.
+  async function deployedVersion(signal) {
+    const response = await fetch("./sw.js", { cache: "no-store", redirect: "error", signal });
+    if (response.status !== 200 || !/^(text|application)\/javascript\b/i.test(response.headers.get("content-type"))) return null;
+    return (await response.text()).match(/^const CACHE_VERSION = "([a-z0-9-]{1,40})";\r?$/m)?.[1];
+  }
+
+  async function checkVersion() {
+    pending?.abort();
+    const request = new AbortController();
+    pending = request;
+    const controller = worker.controller;
+    const visible = parentDialog.open;
+    const timer = setTimeout(() => request.abort(), 6000);
+    if (visible) show(navigator.onLine ? "확인 중…" : "오프라인 · 확인 불가", navigator.onLine ? "checking" : "unknown");
+    try {
+      const [installed, deployed] = await Promise.all([
+        installedVersion(controller),
+        visible && navigator.onLine ? deployedVersion(request.signal).catch(() => null) : null,
+      ]);
+      if (pending !== request || controller !== worker.controller) return;
+      if (installed) updateButton.hidden = installed === release;
+      if (!visible || !parentDialog.open) return;
+      if (!navigator.onLine) return show("오프라인 · 확인 불가");
+      if (!deployed || !installed || request.signal.aborted) return show("확인 불가");
+      if (deployed !== release) {
+        show(installed === deployed ? "새 버전 준비 완료" : "업데이트 필요", "update");
+      } else if (installed === release && !registration?.installing && !registration?.waiting) {
+        show("최신 버전", "current");
+      } else {
+        show("확인 불가");
+      }
+    } catch {
+      if (pending === request && visible) show("확인 불가");
+    } finally {
+      clearTimeout(timer);
+      if (pending === request) pending = null;
+    }
+  }
+
+  function update() {
+    if (document.hidden) return;
+    void checkVersion();
+    if (registration) registration.update().catch(() => {});
+    else worker.register("./sw.js", { scope: "./", updateViaCache: "none" }).then((result) => {
+      registration = result;
+      if (worker.controller) void checkVersion();
+    }).catch(() => {});
+  }
+
+  worker.addEventListener("controllerchange", checkVersion);
+  checkButton.addEventListener("click", update);
+  updateButton.addEventListener("click", () => location.replace(new URL("./", location.href)));
+  document.addEventListener("visibilitychange", update);
+  window.addEventListener("pageshow", update);
+  window.addEventListener("online", update);
+  window.addEventListener("offline", checkVersion);
+  setInterval(update, 5 * 60 * 1000);
+  update();
+  return update;
+}
+
 async function initDashboardApp() {
   const now = new Date();
   const dateKey = seoulDateKey(now);
@@ -1104,6 +1205,8 @@ async function initDashboardApp() {
     if (!els.parentDialog.open) e.preventDefault();
   });
 
+  const checkShellVersion = setupShellUpdates(els);
+
   // Parent Lock: 3.0s continuous press on top-right 🔒
   attachHoldBehavior(
     els.parentLockBtn,
@@ -1117,6 +1220,7 @@ async function initDashboardApp() {
       stampAudio.stop();
       afterSchool.clearCompletionFeedback();
       void editor.open().then(() => {
+        checkShellVersion();
         if (boardError || initial.recovery?.length) els.saveStatusNote.textContent = boardError || "기존 기록 일부를 확인해 주세요. 원본은 이 기기에 보관했습니다.";
       });
     }
@@ -1178,38 +1282,6 @@ async function initDashboardApp() {
       afterSchool.clearCompletionFeedback();
     }
   });
-
-  if ("serviceWorker" in navigator && window.location.protocol.startsWith("http")) {
-    const worker = navigator.serviceWorker;
-    const release = document.querySelector('meta[name="family-dashboard-release"]')?.content;
-    const updateButton = document.getElementById("shell-update");
-    const boardName = els.html.dataset.suppliesEnabled === "true" ? "가족 보드" : "공개 보드";
-    if (release) document.getElementById("shell-release").textContent = `${boardName} · ${release}`;
-    const showAvailableUpdate = () => {
-      if (!worker.controller || !updateButton) return;
-      const channel = new MessageChannel();
-      const timeout = setTimeout(() => channel.port1.close(), 2000);
-      channel.port1.onmessage = ({ data: installedRelease }) => {
-        clearTimeout(timeout);
-        channel.port1.close();
-        updateButton.hidden = installedRelease === release;
-      };
-      worker.controller.postMessage("family-dashboard-release", [channel.port2]);
-    };
-    worker.addEventListener("controllerchange", showAvailableUpdate);
-    updateButton?.addEventListener("click", () => location.replace(new URL("./", location.href)));
-    const registration = worker.register("./sw.js", { scope: "./", updateViaCache: "none" });
-    registration.then(showAvailableUpdate).catch(() => {});
-    const update = () => {
-      if (document.hidden) return;
-      showAvailableUpdate();
-      registration.then((registered) => registered.update()).catch(() => {});
-    };
-    document.addEventListener("visibilitychange", update);
-    window.addEventListener("pageshow", update);
-    window.addEventListener("online", update);
-    setInterval(update, 5 * 60 * 1000);
-  }
 
   window.addEventListener("blur", invalidateInput);
   window.addEventListener("resize", invalidateInput);

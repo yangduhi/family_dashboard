@@ -65,7 +65,7 @@ export function createRoutineSettings({
   records.querySelector(".btn-row").prepend(byId("coat-actions"));
   fields.insertBefore(byId("routine-morning-settings"), records);
   fields.append(byId("routine-extra-feedback"), byId("routine-device-settings"));
-  byId("routine-device-settings").append(byId("routine-location-field"), byId("shell-release"));
+  byId("routine-device-settings").append(byId("routine-location-field"));
   const body = dialog.querySelector(".dialog-body");
   body.append(byId("supplies-details"));
   const tabs = [...dialog.querySelectorAll("[data-editor-routine]")];

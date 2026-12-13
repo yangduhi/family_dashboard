@@ -190,7 +190,36 @@
 }
 #routine-mirror-section h3 { font-size: 12px; color: var(--ink-muted); }
 #routine-mirror-section p { margin: 0; }
-#shell-release:empty { display: none; }
+#parent-dialog .dialog-head { gap: 8px; padding: 12px clamp(10px, 3vw, 22px); }
+.settings-title {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 10px;
+  min-inline-size: 0;
+}
+#shell-release { flex-basis: 100%; overflow-wrap: anywhere; }
+#shell-status {
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--card-bg);
+  color: var(--ink-muted);
+  font-size: 13px;
+  font-weight: 700;
+}
+#shell-status[data-state="current"] { background: #d9f4e5; color: #10583b; }
+#shell-status[data-state="update"] { background: #e3edff; color: #173e88; }
+#shell-check {
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  background: var(--card-bg);
+  color: var(--ink-main);
+  cursor: pointer;
+}
+#shell-check:disabled { opacity: .55; cursor: wait; }
 @media (max-width: 640px) {
   #routine-morning-settings .form-grid { grid-template-columns: minmax(0, 1fr); }
   #routine-action-media .media-pool-grid,
