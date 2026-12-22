@@ -83,8 +83,15 @@ export function validateSupplies(data) {
       ![data.checkedAt, data.publishedAt].every((value) => value === null || stamp(value)) ||
       !Array.isArray(data.items) || data.items.length > 200) return false;
   if (ready(data.state) && (!data.checkedAt || !data.publishedAt)) return false;
+  const prevTargetDate = new Date(Date.parse(data.targetDate + "T00:00:00Z") - 86400_000).toISOString().slice(0, 10);
+  const eveningWindowStart = Date.parse(prevTargetDate + "T20:00:00+09:00");
+  const isFreshForTargetDate = (value) => {
+    const ms = Date.parse(value);
+    const day = kst.format(new Date(ms));
+    return ms >= eveningWindowStart && day <= data.targetDate;
+  };
   if ([data.checkedAt, data.publishedAt].some(value => value &&
-      (Date.parse(value) > Date.parse(data.serverNow) || (data.complete && kst.format(new Date(value)) !== data.targetDate))) ||
+      (Date.parse(value) > Date.parse(data.serverNow) || (data.complete && !isFreshForTargetDate(value)))) ||
       (data.checkedAt && data.publishedAt && Date.parse(data.checkedAt) > Date.parse(data.publishedAt))) return false;
   if (data.latestAttempt !== null) {
     const attempt = data.latestAttempt;

@@ -92,9 +92,15 @@ test("consumer enforces required evidence, bounded fields and private-field excl
   ]) assert.equal(validateSupplies({...ready, ...change}), false, JSON.stringify(Object.keys(change)));
 });
 
-test("completion requires same-day ordered evidence and real timestamp dates", () => {
+test("completion requires same-day or previous-evening (>=20:00 KST) ordered evidence and real timestamp dates", () => {
+  assert.equal(validateSupplies({
+    ...ready,
+    checkedAt: "2026-11-20T11:25:00Z", // 2026-11-20 20:25 KST
+    publishedAt: "2026-11-20T11:26:00Z", // 2026-11-20 20:26 KST
+  }), true);
   for (const change of [
     {checkedAt: "2026-11-19T20:27:00Z"}, {publishedAt: "2026-11-19T20:29:00Z"},
+    {checkedAt: "2026-11-20T10:59:59Z", publishedAt: "2026-11-20T10:59:59Z"}, // 19:59:59 KST (too early)
     {checkedAt: "2026-11-20T23:00:00Z"}, {publishedAt: "2026-11-20T20:26:00Z"},
     {evaluatedAt: "2026-11-20T23:00:00Z"},
     {checkedAt: "2026-02-30T00:00:00Z"},
