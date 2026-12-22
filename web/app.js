@@ -372,7 +372,7 @@ function setupShellUpdates({ html, parentDialog }) {
   window.addEventListener("pageshow", update);
   window.addEventListener("online", update);
   window.addEventListener("offline", checkVersion);
-  setInterval(update, 5 * 60 * 1000);
+  setInterval(update, 30 * 60 * 1000);
   update();
   return update;
 }

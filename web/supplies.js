@@ -69,6 +69,24 @@ function validBulletin(row) {
 const blockers = new Set(["DAILY_LIVE_DISABLED", "RELEASE_APPROVAL_MISSING", "LOGIN_PROOF_MISSING",
   "SOURCE_PROOF_MISSING", "SOURCE_PROOF_UNVERIFIED", "DAILY_CHECK_FAILED"]);
 
+const seoulHour = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Seoul", hour: "2-digit", hourCycle: "h23",
+});
+function nextIsoDate(value) {
+  return new Date(Date.parse(value + "T00:00:00Z") + 86400_000).toISOString().slice(0, 10);
+}
+function expectedBoardDate(nowMs) {
+  const d = new Date(nowMs);
+  const day = kst.format(d);
+  return Number(seoulHour.format(d)) >= 20 ? nextIsoDate(day) : day;
+}
+function isValidTargetDateForServerTime(targetDate, serverMs) {
+  const d = new Date(serverMs);
+  const day = kst.format(d);
+  if (targetDate === day) return true;
+  return Number(seoulHour.format(d)) >= 20 && targetDate === nextIsoDate(day);
+}
+
 export function validateSupplies(data) {
   // These response fields belong to the private shell's injected, validated overlay.
   const familyKeys = typeof validFamilyActionPayload === "function" ?
@@ -77,7 +95,7 @@ export function validateSupplies(data) {
     "state", "deadlineState", "items", "reasonCode", "latestAttempt", "complete", "bulletins", "weekPreparations",
     "monthlyCalendar", "nextMonthlyCalendar", "guardianConfirmation", "dailyAssessment", ...familyKeys]) ||
       data.schemaVersion !== 1 || !date(data.targetDate) || !stamp(data.serverNow) ||
-      kst.format(new Date(data.serverNow)) !== data.targetDate || !Object.hasOwn(states, data.state) ||
+      !isValidTargetDateForServerTime(data.targetDate, Date.parse(data.serverNow)) || !Object.hasOwn(states, data.state) ||
       !deadlines.has(data.deadlineState) || data.complete !== ready(data.state) ||
       !stamp(data.evaluatedAt) || Date.parse(data.evaluatedAt) > Date.parse(data.serverNow) || !reason(data.reasonCode) ||
       ![data.checkedAt, data.publishedAt].every((value) => value === null || stamp(value)) ||
@@ -154,11 +172,7 @@ function textElement(tag, text, className) {
   return element;
 }
 
-const seoulHour = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "Asia/Seoul", hour: "2-digit", hourCycle: "h23",
-});
-
-// targetDate and serverTime refer to the same Seoul day.
+// targetDate and serverTime refer to the same Seoul day (or D+1 evening preview after 20:00 KST).
 export function schoolWeek(targetDate, serverTime) {
   const day = new Date(targetDate + "T00:00:00Z");
   const mondayOffset = (day.getUTCDay() + 6) % 7;
@@ -518,8 +532,12 @@ function start() {
       data?.state === "AUTH_REQUIRED" && "보호자가 키즈노트 인증을 확인해 주세요"].filter(Boolean).join(" · ");
     const guidance = data?.state === "NEEDS_REVIEW" && !hasItems && !data.guardianConfirmation ?
         "오늘 준비물 확인이 아직 끝나지 않았어요." : "";
-    status.textContent = [title + count, note].filter(Boolean).join(" · ");
-    dialogState.textContent = data?.state === "READY" && hasItems ? `오늘 준비물 ${items.length}개` : title + count;
+    const isTomorrowPreview = Boolean(data && data.targetDate > kst.format(new Date(data.serverNow)));
+    const statusHead = (isTomorrowPreview ? "내일 미리보기 · " : "") + title + count;
+    status.textContent = [statusHead, note].filter(Boolean).join(" · ");
+    dialogState.textContent = data?.state === "READY" && hasItems
+      ? `${isTomorrowPreview ? "내일" : "오늘"} 준비물 ${items.length}개`
+      : statusHead;
     dialogNote.hidden = !note;
     dialogNote.textContent = note;
     dialogGuidance.hidden = !guidance;
@@ -527,7 +545,7 @@ function start() {
     dialogDate.hidden = !data;
     if (data) {
       dialogDate.dateTime = data.targetDate;
-      dialogDate.textContent = fullDate.format(new Date(data.targetDate + "T00:00:00Z"));
+      dialogDate.textContent = (isTomorrowPreview ? "내일 미리보기 · " : "") + fullDate.format(new Date(data.targetDate + "T00:00:00Z"));
     } else {
       dialogDate.removeAttribute("datetime");
       dialogDate.textContent = "";
@@ -556,11 +574,21 @@ function start() {
     render();
   }
 
+  function nextRefreshDelay() {
+    const nowMs = observedServerTime ? observedServerTime + Math.max(0, Date.now() - observedClientTime) : Date.now();
+    const kstNow = new Date(nowMs + 9 * 3600_000);
+    const hm = kstNow.getUTCHours() * 60 + kstNow.getUTCMinutes();
+    const inUpdateWindow = (hm >= 20 * 60 + 20 && hm <= 21 * 60 + 10) || (hm >= 5 * 60 + 50 && hm <= 6 * 60 + 15);
+    if (mode !== "result" || !ready(current?.state) || inUpdateWindow) return 2 * 60 * 1000;
+    return 15 * 60 * 1000;
+  }
+
   function expireDate() {
     if (!current) return;
     const elapsed = Date.now() - observedClientTime;
     const serverTime = observedServerTime + elapsed;
-    if (elapsed < 0 || kst.format(new Date(serverTime)) !== current.targetDate) {
+    if (elapsed < 0 || !isValidTargetDateForServerTime(current.targetDate, serverTime) ||
+        (current.targetDate < expectedBoardDate(serverTime))) {
       update(null, "connect");
       refresh();
       return;
@@ -587,7 +615,7 @@ function start() {
       request.abort();
       onConnectionFailure();
       activeRequest = null;
-      if (!suspended) pending = setTimeout(refresh, 30000);
+      if (!suspended) pending = setTimeout(refresh, nextRefreshDelay());
     }, 8000);
     let receivedResponse = false;
     try {
@@ -618,7 +646,7 @@ function start() {
         const elapsed = Math.max(0, receivedAt - observedClientTime);
         const previousEstimate = observedServerTime ? observedServerTime + elapsed : 0;
         const serverTime = Math.max(Date.parse(data.serverNow) + duration, previousEstimate);
-        if (duration < 0 || kst.format(new Date(serverTime)) !== data.targetDate) return update(null, "connect");
+        if (duration < 0 || !isValidTargetDateForServerTime(data.targetDate, serverTime)) return update(null, "connect");
         // Crossing 20:00 uses a lower bound so a slow request cannot advance the week early.
         observedWeekTime = Math.max(Date.parse(data.serverNow), observedWeekTime ? observedWeekTime + elapsed : 0);
         observedServerTime = serverTime;
@@ -640,7 +668,7 @@ function start() {
       clearTimeout(timeout);
       if (activeRequest === request) {
         activeRequest = null;
-        if (!suspended) pending = setTimeout(refresh, 30000);
+        if (!suspended) pending = setTimeout(refresh, nextRefreshDelay());
       }
     }
   }
@@ -648,6 +676,7 @@ function start() {
   button.hidden = details.hidden = false;
   button.addEventListener("click", () => {
     expireDate();
+    if (!observedClientTime || Date.now() - observedClientTime > 15000) refresh();
     dialog.showModal();
   });
   calendarButton.addEventListener("click", () => {

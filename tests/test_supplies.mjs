@@ -98,6 +98,26 @@ test("completion requires same-day or previous-evening (>=20:00 KST) ordered evi
     checkedAt: "2026-11-20T11:25:00Z", // 2026-11-20 20:25 KST
     publishedAt: "2026-11-20T11:26:00Z", // 2026-11-20 20:26 KST
   }), true);
+  // Evening (>=20:00 KST) preview for next day (targetDate = D+1) is valid
+  assert.equal(validateSupplies({
+    ...ready,
+    targetDate: "2026-11-21",
+    serverNow: "2026-11-20T11:30:00Z", // 2026-11-20 20:30 KST
+    evaluatedAt: "2026-11-20T11:30:00Z",
+    checkedAt: "2026-11-20T11:25:00Z",
+    publishedAt: "2026-11-20T11:26:00Z",
+    latestAttempt: null,
+  }), true);
+  // Before 20:00 KST, next-day targetDate is still rejected
+  assert.equal(validateSupplies({
+    ...ready,
+    targetDate: "2026-11-21",
+    serverNow: "2026-11-20T10:59:00Z", // 2026-11-20 19:59 KST
+    evaluatedAt: "2026-11-20T10:59:00Z",
+    checkedAt: "2026-11-20T10:55:00Z",
+    publishedAt: "2026-11-20T10:56:00Z",
+    latestAttempt: null,
+  }), false);
   for (const change of [
     {checkedAt: "2026-11-19T20:27:00Z"}, {publishedAt: "2026-11-19T20:29:00Z"},
     {checkedAt: "2026-11-20T10:59:59Z", publishedAt: "2026-11-20T10:59:59Z"}, // 19:59:59 KST (too early)
