@@ -5,6 +5,7 @@
 ## 1. 기준 원본과 보기 경계
 - 제품 목표: [docs/product/PRD.md](docs/product/PRD.md)
 - 기능 명세 원본: `docs/features/FEAT-*.md` (코드 수정 시 `depends_on`·`checks` 대조)
+- 공유 D1(`family-supplies`) DB 기준 문서: `D:\vscode\kidsnote_MCP\docs\db\{SCHEMA,DATA-MODEL,ACCESS-BOUNDARIES,MIGRATIONS}.md` (`family-supplies`가 `d1_migrations` 적용 주체, `kidsnote_MCP`는 `mcp_*` 테이블 소유)
 - 관제 설정: [config/workflow.toml](config/workflow.toml)
 - 자동 생성 보기(직접 편집 금지): [DASHBOARD.md](DASHBOARD.md), [TASK.md](TASK.md), [docs/INDEX.md](docs/INDEX.md)
 
