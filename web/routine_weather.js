@@ -113,13 +113,14 @@ export function currentConditions(payload) {
 
 // Recheck persisted values independently of the timestamp and location checks at display time.
 export function normalizeWeatherCache(cache) {
+  if (!cache || typeof cache !== "object" || Array.isArray(cache)) return null;
   const daily = cache.daily?.date === cache.date ? cache.daily : null;
   const { code, min, max, hourly, commute } = normalizeValues({
     code: daily?.code, min: daily?.min, max: daily?.max, hourly: cache.hourly, commute: cache.commute,
   }, cache.date);
   return { ...cache, tempC: temperature(cache.tempC), weatherCode: weatherCode(cache.weatherCode),
     daily: daily && { date: cache.date, code, min, max }, hourly, commute,
-    tomorrow: cache.tomorrow ? normalizeValues(cache.tomorrow, cache.tomorrow.date) : null };
+    tomorrow: cache.tomorrow && typeof cache.tomorrow === "object" ? normalizeValues(cache.tomorrow, cache.tomorrow.date) : null };
 }
 
 export function normalizeTomorrowAir(payload, now = Date.now()) {
