@@ -12,8 +12,10 @@ const date = (value) => {
 const stamp = (value) => typeof value === "string" &&
   /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/i.test(value) &&
   date(value.slice(0, 10)) && Number.isFinite(Date.parse(value));
+const PROTECTED_TEXT = /(?:https?:|www\.|mailto:|[\w.+-]+@[\w.-]+|(?:\+82[- ]?)?0\d{1,2}[- ]?\d{3,4}[- ]?\d{4}|[<>]|\p{Cc}|\p{Cf})/iu;
 const text = (value, maximum, minimum = 1) => typeof value === "string" &&
-  [...value].length >= minimum && [...value].length <= maximum && (minimum === 0 || value.trim().length > 0);
+  [...value].length >= minimum && [...value].length <= maximum && (minimum === 0 || value.trim().length > 0) &&
+  !PROTECTED_TEXT.test(value);
 const nullableText = (value, maximum) => value === null || text(value, maximum);
 const reason = value => value === null || (typeof value === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(value));
 const calendarAudiences = {
