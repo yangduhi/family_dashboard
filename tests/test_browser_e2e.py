@@ -1325,7 +1325,8 @@ def test_settings_resume_after_unreachable_mirror_on_reload(tmp_path):
         copies = []
         endpoint = origin + "api/v2/state"
         page.on("request", lambda r: copies.append(r.method) if r.url == endpoint else None)
-        page.goto(origin)
+        with page.expect_response(lambda r: r.url == endpoint and r.request.method == "GET"):
+            page.goto(origin)
         metadata = """async (paused) => {
           const v = document.querySelector('meta[name="family-dashboard-release"]').content;
           const store = await import('./routine_store.js?release='+v);
