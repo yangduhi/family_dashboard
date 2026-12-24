@@ -448,7 +448,7 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             dense_events[-1].update(ageOneParticipation="CONFIRMED", preparations=[{"label": "어린이 위생장갑"}])
             response.update(json={**fixture, "monthlyCalendar": {**fixture["monthlyCalendar"],
                                   "events": [*fixture["monthlyCalendar"]["events"], *dense_events]}})
-            page.clock.fast_forward(31000)
+            page.clock.fast_forward(901000)
             trigger = date_button("2026-11-03")
             expect(trigger).to_have_accessible_name("2026년 11월 3일 화요일 행사 14개 · 낙엽 놀이")
             assert_calendar_fit(page, calendar, "2026-11-30", screenshot_dir, "overview")
@@ -470,7 +470,7 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
                 expect(last).to_contain_text("어린이 위생장갑")
                 assert body.evaluate("el => el.scrollWidth - el.clientWidth <= 1")
                 with page.expect_response(endpoint):
-                    page.clock.fast_forward(31000)
+                    page.clock.fast_forward(901000)
                 expect(body).to_be_focused()
                 expect(last.get_by_text("사용 예정 · 제출일 미확인")).to_be_in_viewport()
                 if screenshot_dir:
@@ -482,13 +482,13 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             confirmed = eligible_events[-1]
             untimed = {key: value for key, value in confirmed.items() if key != "time"}
             response.update(json={**fixture, "monthlyCalendar": {**fixture["monthlyCalendar"], "events": [untimed]}})
-            page.clock.fast_forward(31000)
+            page.clock.fast_forward(901000)
             confirmed_day = date_button(confirmed["date"])
             confirmed_day.tap()
             expect(detail).to_contain_text(confirmed["title"])
             expect(detail.locator(".calendar-event time")).to_have_count(0)
             response.update(json=fixture)
-            page.clock.fast_forward(31000)
+            page.clock.fast_forward(901000)
             expect(detail.locator(".calendar-event time")).to_have_text("10:00")
             detail.get_by_role("button", name="닫기").press("Enter")
             expect(confirmed_day).to_be_focused()
@@ -509,7 +509,7 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             response.update(json={**fixture, "weekPreparations": [verified],
                                   "monthlyCalendar": {"month": "2026-11", "status": "NEEDS_REVIEW",
                                       "events": [*fixture["monthlyCalendar"]["events"], activity, saturday, sunday]}})
-            page.clock.fast_forward(31000)
+            page.clock.fast_forward(901000)
             supply_day = dialog.locator("#week-days > li").filter(has_text="앞치마")
             expect(supply_day.locator("time")).to_have_attribute("datetime", "2026-11-25")
             expect(supply_day).to_contain_text("미술 놀이 준비물 제출")
@@ -534,17 +534,17 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             for state, message in [("NEEDS_REVIEW", "아직 확인된 행사가 없습니다"), ("AVAILABLE", "등록된 행사 없음"),
                                    ("PENDING", "월간 일정표 갱신 대기")]:
                 response.update(json={**fixture, "monthlyCalendar": {"month": "2026-11", "status": state, "events": []}})
-                page.clock.fast_forward(31000)
+                page.clock.fast_forward(901000)
                 expect(november.get_by_role("status")).to_have_text(message)
                 expect(november.locator(".calendar-days > li")).to_have_count(30)
                 expect(november.locator(".calendar-days button")).to_have_count(0)
                 expect(december_panel).to_have_count(0)
             response.update(json={**fixture, "monthlyCalendar": {**fixture["monthlyCalendar"], "events": excluded_events}})
-            page.clock.fast_forward(31000)
+            page.clock.fast_forward(901000)
             expect(november.get_by_role("status")).to_have_text("확인된 1세 행사가 없습니다")
             expect(november.locator(".calendar-days button")).to_have_count(0)
             response.update(json={key: value for key, value in fixture.items() if key != "monthlyCalendar"})
-            page.clock.fast_forward(31000)
+            page.clock.fast_forward(901000)
             expect(november.get_by_role("status")).to_have_text("월간 일정표 미확인")
             expect(november.locator(".calendar-days > li")).to_have_count(30)
             expect(november.locator(".calendar-days button")).to_have_count(0)
@@ -560,7 +560,7 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             ):
                 response.update(json={**fixture, "monthlyCalendar": {**fixture["monthlyCalendar"], **invalid}})
                 with page.expect_response(endpoint):
-                    page.clock.fast_forward(31000)
+                    page.clock.fast_forward(901000)
                 expect(november.get_by_role("status")).to_have_text("월간 일정표 미확인")
                 expect(november.locator(".calendar-days > li")).to_have_count(30)
                 expect(november.locator(".calendar-days button")).to_have_count(0)
@@ -571,7 +571,7 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             page.keyboard.press("Escape")
             expect(button).to_be_focused()
             response.update(json=fixture)
-            page.clock.fast_forward(31000)
+            page.clock.fast_forward(901000)
             button.tap()
             expect(dialog).to_be_visible()
             close = dialog.get_by_role("button", name="닫기")
@@ -596,7 +596,7 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             for count in (0, 1, 3):
                 response.update(json={**fixture, "items": fixture["items"][:count],
                                       "state": "READY" if count else "EMPTY"})
-                page.clock.fast_forward(31000)
+                page.clock.fast_forward(901000)
                 expect(status).to_contain_text(f"전체 {count}개" if count else "준비물 없음")
                 expect(page.locator("#supplies-list li")).to_have_count(count)
                 assert page.locator(".weather-zone").bounding_box()["width"] == sizes["weather"]["width"]
@@ -631,7 +631,7 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             ]
             response.update(json={**fixture, "items": fixture["items"][:1], "bulletins": bulletins,
                                   "weekPreparations": [prior, activity, apron, saturday]})
-            page.clock.fast_forward(31000)
+            page.clock.fast_forward(901000)
             expect(status).to_contain_text("전체 1개")
             button.tap()
             preparation = dialog.get_by_role("region", name="준비물", exact=True)
@@ -694,7 +694,7 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             if screenshot_dir:
                 page.screenshot(path=Path(screenshot_dir) / "kidsnote-categories-portrait.png")
             response.update(json={**response["json"], "weekPreparations": []})
-            page.clock.fast_forward(31000)
+            page.clock.fast_forward(901000)
             expect(days.get_by_text("등록된 안내 없음", exact=True)).to_have_count(5)
             expect(grid).not_to_contain_text("체험 활동 준비")
             expect(week).not_to_contain_text("미술 앞치마")
@@ -721,7 +721,7 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             response.update(json={**fixture, "items": [], "state": "NEEDS_REVIEW",
                                   "complete": False, "reasonCode": "NO_RESULT_EVIDENCE",
                                   "checkedAt": None, "publishedAt": None, "deadlineState": "MISSED"})
-            page.clock.fast_forward(31000)
+            page.clock.fast_forward(901000)
             expect(status).to_have_text("확인 필요")
             expect(button).not_to_have_class(re.compile(r"\bhas-items\b"))
             button.tap()
@@ -731,7 +731,7 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
 
             response.update(json={**fixture, "items": [], "state": "AUTH_REQUIRED", "complete": False,
                                   "checkedAt": None, "publishedAt": None, "deadlineState": "MISSED"})
-            page.clock.fast_forward(31000)
+            page.clock.fast_forward(901000)
             expect(status).to_contain_text("키즈노트 재인증 필요")
             button.tap()
             expect(dialog.get_by_role("status")).to_contain_text("보호자가 키즈노트 인증을 확인해 주세요")
@@ -750,7 +750,7 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
                                                       "documentIssues": {"unread": 0, "detailUnverified": 0,
                                                                          "attachmentUnverified": 0,
                                                                          "instructionsUnverified": 1}}})
-            page.clock.fast_forward(31000)
+            page.clock.fast_forward(901000)
             button.tap()
             expect(dialog.get_by_role("status")).to_contain_text("준비물 없음 (보호자 확인)")
             expect(status).to_have_text("준비물 없음 (보호자 확인)")
@@ -760,7 +760,7 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             response.update(json={**fixture, "items": fixture["items"][:1], "state": "NEEDS_REVIEW",
                                   "complete": False, "reasonCode": "PLANNED_RECHECK_PENDING",
                                   "checkedAt": "2026-11-19T20:21:00Z", "publishedAt": None, "deadlineState": "MISSED"})
-            page.clock.fast_forward(31000)
+            page.clock.fast_forward(901000)
             expect(status).to_contain_text("확인 필요")
             expect(status).to_contain_text("11/20 05:21 확인")
             expect(status).not_to_contain_text("마감")
@@ -771,11 +771,11 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             expect(dialog).to_be_hidden()
 
             response.update(json={**fixture, "bulletins": [activity, apron]})
-            page.clock.fast_forward(31000)
+            page.clock.fast_forward(901000)
             expect(status).to_contain_text("전체 20개")
             # Same-day failure retains the verified list and its original timestamp.
             response.update(status=503, json={})
-            page.clock.fast_forward(31000)
+            page.clock.fast_forward(901000)
             expect(status).to_contain_text("이전 확인 결과")
             expect(status).to_contain_text("05:27 확인")
             button.tap()
@@ -788,7 +788,7 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             date_button("2026-11-03").tap()
             expect(detail).to_contain_text("동화 산책")
             response.update(status=401, json={})
-            page.clock.fast_forward(31000)
+            page.clock.fast_forward(901000)
             expect(status).to_have_text("가족 보드 로그인 필요")
             expect(page.locator("#calendar-button")).to_be_hidden()
             expect(page.locator(".calendar-days > li, #calendar-detail .calendar-event")).to_have_count(0)
@@ -812,7 +812,7 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
                                               "checkedAt": "2026-11-22T20:27:00Z", "publishedAt": "2026-11-22T20:29:00Z",
                                               "evaluatedAt": "2026-11-22T22:00:00Z",
                                               "items": [{**fixture["items"][0], "applicableDate": monday, "label": "물통"}]})
-            page.clock.fast_forward(31000)
+            page.clock.fast_forward(901000)
             expect(status).to_contain_text("전체 1개")
             button.tap()
             expect_week_dates(23)
@@ -823,17 +823,17 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
             current_item = response["json"]["items"][0]
             response["json"]["items"] = [{**current_item, "label": label}
                                          for label in ["원복", "운동화", "개인 물병", "미술 앞치마"]]
-            page.clock.fast_forward(31000)
+            page.clock.fast_forward(901000)
             expect(days.first.locator("strong")).to_have_text(["미술 앞치마 1개"])
             expect(dialog.locator("#supplies-list li strong")).to_have_text(["미술 앞치마"])
             expect(dialog.locator("#kidsnote-state")).to_have_text("오늘 준비물 1개")
             response["json"]["items"] = [{**current_item, "label": "원복착용 및 운동화 착용, 개인물병"}]
-            page.clock.fast_forward(31000)
+            page.clock.fast_forward(901000)
             expect(dialog.locator("#supplies-list li")).to_have_count(0)
             expect(dialog.locator("#kidsnote-state")).to_have_text("표시할 필수 준비물 없음")
             expect(button).not_to_have_class(re.compile(r"\bhas-items\b"))
             response["json"]["items"] = [current_item]
-            page.clock.fast_forward(31000)
+            page.clock.fast_forward(901000)
             calendar_button.tap()
             expect(calendar).to_contain_text("낙엽 놀이")
             response.update(status=503, json={})
@@ -983,7 +983,7 @@ def test_supplies_below_settings_with_service_worker_and_safe_fallbacks(tmp_path
                                   "checkedAt": "2026-11-21T15:00:10Z", "publishedAt": "2026-11-21T15:00:20Z",
                                   "evaluatedAt": "2026-11-21T15:00:35Z",
                                   "targetDate": "2026-11-22", "items": [next_item]})
-            boundary.clock.fast_forward(31000)
+            boundary.clock.fast_forward(121000)
             expect(boundary.locator("#supplies-list li")).to_have_count(1)
             expect(boundary.get_by_role("button", name="키즈노트", exact=True)).to_be_enabled()
             boundary.evaluate("""() => {
@@ -1083,7 +1083,7 @@ def test_future_empty_supply_days_wait_for_review_without_restoring_items(tmp_pa
             def refresh(payload):
                 response["json"] = payload
                 with page.expect_response(origin + "api/supplies/today") as fetched:
-                    page.clock.fast_forward(31000)
+                    page.clock.fast_forward(901000)
                 fetched.value.finished()
                 expect(dialog.locator("#supplies-dialog-status")).to_contain_text({
                     "EMPTY": "준비물 없음", "READY": "오늘 준비물 1개", "PENDING": "갱신 대기",

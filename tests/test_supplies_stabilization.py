@@ -93,13 +93,16 @@ def test_timed_out_body_cannot_restore_cancelled_instructions(tmp_path):
 def test_corrections_auth_review_and_safe_memory_only_rendering(tmp_path, viewport):
     with supplies_board(tmp_path, viewport) as (page, response, payload):
         dangerous = '<img src=x onerror="window.suppliesInjected=true">'
-        response["json"] = {**payload, "items": [{**payload["items"][0], "label": dangerous}],
-                            "monthlyCalendar": {"month": "2026-11", "status": "NEEDS_REVIEW", "events": [
+        response["json"] = {**payload, "items": [{**payload["items"][0], "label": dangerous}]}
+        refresh(page)
+        expect(page.locator("#supplies-list img")).to_have_count(0)
+        expect(page.locator("#supplies-list li")).to_have_count(0)
+        expect(page.locator("#supplies-dialog-status")).to_contain_text("확인 필요")
+        assert page.evaluate("window.suppliesInjected === undefined")
+        response["json"] = {**payload, "monthlyCalendar": {"month": "2026-11", "status": "NEEDS_REVIEW", "events": [
                                 {"date": "2026-11-23", "title": "합성 검토 행사", "audience": "AGE_ONE"}]}}
         refresh(page)
-        expect(page.locator("#supplies-list strong")).to_have_text(dangerous)
-        expect(page.locator("#supplies-list img")).to_have_count(0)
-        assert page.evaluate("window.suppliesInjected === undefined")
+        expect(page.locator("#supplies-list strong")).to_have_text(payload["items"][0]["label"])
         page.screenshot(path=tmp_path / "safe-output.png")
         page.locator("#calendar-button").click()
         page.locator('#calendar-dialog button[data-date="2026-11-23"]').click()
