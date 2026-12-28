@@ -1,13 +1,21 @@
 // app.js owns fetching and the single weather renderer. This module handles data only.
-export const FORECAST_MAX_AGE_MS = 3 * 60 * 60 * 1000;
+// @generated:start domain-spec:weather-constants
+export const FORECAST_MAX_AGE_MS = 10800000;
 export const TOMORROW_HOURS = Object.freeze([9, 12, 15, 18]);
-const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+const KST_OFFSET_MS = 32400000;
 const CODE_GROUPS = [
-  [[0], "☀️", "맑음"], [[1, 2], "⛅", "구름 조금"], [[3], "☁️", "흐림"],
-  [[45, 48], "🌫️", "안개"], [[51, 53, 55, 56, 57], "🌧️", "이슬비"],
-  [[61, 63, 65, 66, 67], "🌧️", "비"], [[71, 73, 75, 77, 85, 86], "❄️", "눈"],
-  [[80, 81, 82], "🌦️", "소나기"], [[95, 96, 99], "⛈️", "뇌우"],
+  [[0], "☀️", "맑음"],
+  [[1, 2], "⛅", "구름 조금"],
+  [[3], "☁️", "흐림"],
+  [[45, 48], "🌫️", "안개"],
+  [[51, 53, 55, 56, 57], "🌧️", "이슬비"],
+  [[61, 63, 65, 66, 67], "🌧️", "비"],
+  [[71, 73, 75, 77, 85, 86], "❄️", "눈"],
+  [[80, 81, 82], "🌦️", "소나기"],
+  [[95, 96, 99], "⛈️", "뇌우"],
 ];
+// @generated:end domain-spec:weather-constants
+const isPlainObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const bounded = (value, min, max = Infinity) =>
   Number.isFinite(value) && value >= min && value <= max ? value : null;
 const temperature = value => bounded(value, -100, 100);
@@ -17,7 +25,7 @@ const uniqueIndex = (array, value) => {
   const index = Array.isArray(array) ? array.indexOf(value) : -1;
   return index >= 0 && array.lastIndexOf(value) === index ? index : -1;
 };
-export const validPayload = payload => payload && typeof payload === "object" && !Array.isArray(payload) &&
+export const validPayload = payload => isPlainObject(payload) &&
   !payload.error && (payload.timezone === undefined || payload.timezone === "Asia/Seoul") &&
   (payload.utc_offset_seconds === undefined || payload.utc_offset_seconds === 32400) &&
   (payload.source === undefined || payload.source === "Open-Meteo");
@@ -25,7 +33,16 @@ export const validPayload = payload => payload && typeof payload === "object" &&
 const hasUnit = (units, field, ...allowed) => units?.[field] === undefined || allowed.includes(units[field]);
 
 export function tomorrowDateKey(now = Date.now()) {
-  return new Date(Number(now) + KST_OFFSET_MS + 86_400_000).toISOString().slice(0, 10);
+  if (typeof now !== "number" && typeof now !== "string" && !(now instanceof Date)) return null;
+  if (typeof now === "string" && !now.trim()) return null;
+  const instant = now instanceof Date ? now.getTime() : Number(now);
+  if (!Number.isFinite(instant)) return null;
+  const shifted = instant + KST_OFFSET_MS + 86_400_000;
+  const d = new Date(shifted);
+  if (!Number.isFinite(d.getTime())) return null;
+  const year = d.getUTCFullYear();
+  if (year < 1 || year > 9999) return null;
+  return d.toISOString().slice(0, 10);
 }
 
 export function forecastCondition(code) {
@@ -38,9 +55,10 @@ function normalizeValues(row, date) {
   let max = temperature(row?.max);
   if (min !== null && max !== null && min > max) min = max = null;
   const byHour = {};
+  const rawByHour = isPlainObject(row?.byHour) ? row.byHour : {};
   for (let hour = 0; hour < 24; hour++) {
-    if (Object.hasOwn(row?.byHour ?? {}, hour)) {
-      const value = row.byHour[hour];
+    if (Object.hasOwn(rawByHour, hour)) {
+      const value = rawByHour[hour];
       byHour[hour] = { tempC: temperature(value?.tempC), weatherCode: weatherCode(value?.weatherCode) };
     }
   }
@@ -61,7 +79,7 @@ export function normalizeTomorrowForecast(payload, now = Date.now()) {
 }
 
 function forecastForDate(payload, date) {
-  if (!validPayload(payload)) return normalizeValues(null, date);
+  if (!date || !validPayload(payload)) return normalizeValues(null, date);
   const daily = payload.daily;
   const index = uniqueIndex(daily?.time, date);
   const byHour = {}, commute = {};
@@ -120,13 +138,13 @@ export function normalizeWeatherCache(cache) {
   }, cache.date);
   return { ...cache, tempC: temperature(cache.tempC), weatherCode: weatherCode(cache.weatherCode),
     daily: daily && { date: cache.date, code, min, max }, hourly, commute,
-    tomorrow: cache.tomorrow && typeof cache.tomorrow === "object" ? normalizeValues(cache.tomorrow, cache.tomorrow.date) : null };
+    tomorrow: isPlainObject(cache.tomorrow) ? normalizeValues(cache.tomorrow, cache.tomorrow.date) : null };
 }
 
 export function normalizeTomorrowAir(payload, now = Date.now()) {
   const date = tomorrowDateKey(now);
   const byHour = {};
-  if (!validPayload(payload)) return { date, byHour };
+  if (!date || !validPayload(payload)) return { date, byHour };
   for (let hour = 0; hour < 24; hour++) {
     const index = uniqueIndex(payload.hourly?.time, `${date}T${String(hour).padStart(2, "0")}:00`);
     if (index < 0) continue;
@@ -138,14 +156,16 @@ export function normalizeTomorrowAir(payload, now = Date.now()) {
 }
 
 export function readCachedTomorrow(cache, { now = Date.now(), positionKey } = {}) {
-  const instant = Number(now);
+  if (typeof now !== "number" && typeof now !== "string" && !(now instanceof Date)) return null;
+  const instant = now instanceof Date ? now.getTime() : Number(now);
   const storedPosition = cache?.positionKey ?? cache?.locationId;
-  if (!Number.isFinite(instant) || typeof positionKey !== "string" || !positionKey || storedPosition !== positionKey ||
+  const targetDate = tomorrowDateKey(instant);
+  if (!targetDate || !Number.isFinite(instant) || typeof positionKey !== "string" || !positionKey || storedPosition !== positionKey ||
       (cache?.source !== undefined && cache.source !== "Open-Meteo") ||
       !Number.isFinite(cache?.fetchedAt) || cache.fetchedAt > instant ||
       instant - cache.fetchedAt > FORECAST_MAX_AGE_MS ||
       (cache.expiresAt !== undefined && (!Number.isFinite(cache.expiresAt) || cache.expiresAt < instant)) ||
-      cache.tomorrow?.date !== tomorrowDateKey(instant)) return null;
+      cache.tomorrow?.date !== targetDate) return null;
   return {
     source: "Open-Meteo", positionKey, fetchedAt: cache.fetchedAt,
     expiresAt: Math.min(cache.expiresAt ?? Infinity, cache.fetchedAt + FORECAST_MAX_AGE_MS),
@@ -173,6 +193,7 @@ export function createRoutineWeatherController({
   function refresh() {
     if (disposed) return;
     const target = targetNow();
+    if (!target.date) return;
     if (!pending && positionKey && notifiedKey !== keyOf(target)) {
       notifiedKey = keyOf(target);
       onTargetChange(Object.freeze({ ...target }));
@@ -181,16 +202,20 @@ export function createRoutineWeatherController({
 
   function beginRequest() {
     if (disposed) return null;
-    if (pending && keyOf(pending) === keyOf(targetNow())) return pending;
-    pending = Object.freeze({ ...targetNow(), requestId: ++requestId });
+    const target = targetNow();
+    if (!target.date) return null;
+    if (pending && keyOf(pending) === keyOf(target)) return pending;
+    pending = Object.freeze({ ...target, requestId: ++requestId });
     notifiedKey = keyOf(pending);
     refresh();
     return pending;
   }
 
-  function update({ forecast, fetchedAt = now(), positionKey: receivedPosition = positionKey, target = pending, cached = false }) {
-    if (disposed) return false;
+  function update(arg = {}) {
+    if (disposed || !isPlainObject(arg)) return false;
+    const { forecast, fetchedAt = now(), positionKey: receivedPosition = positionKey, target = pending, cached = false } = arg;
     const expected = targetNow();
+    if (!expected.date) return false;
     const finished = sameRequest(target);
     // Never let an obsolete request clear a newer request's in-flight marker.
     if (target && (!finished || keyOf(target) !== keyOf(expected))) {

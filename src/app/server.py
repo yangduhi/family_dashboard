@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import math
 import re
 import socket
 import threading
@@ -14,38 +15,34 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
 
-from .json_store import atomic_write_json, decode_json
+from .domain_sync import (
+    CUSTOM_IMAGE_KEYS,
+    DEFAULTS,
+    FIXED_LOCATION,
+    LIMITS,
+    PATTERNS,
+    SUPPORTED_THEMES,
+)
+from .json_store import (
+    AssetPort,
+    ClockPort,
+    FilesystemAssetPort,
+    JsonFilePort,
+    StatePort,
+    SystemClock,
+)
 from .state_v2 import MAX_BODY_BYTES, StateV2Error, StateV2Store
 
-SUPPORTED_THEMES = ("babyshark", "pororo", "tayo", "numberblocks", "numberblocks610", "carbot")
-TIME_RE = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
-DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
-CUSTOM_IMAGE_KEYS = (
-    "mascot",
-    "mascot_babyshark",
-    "mascot_pororo",
-    "mascot_tayo",
-    "mascot_numberblocks",
-    "mascot_numberblocks610",
-    "mascot_carbot",
-    "stamp",
-    "stamp_babyshark",
-    "stamp_pororo",
-    "stamp_tayo",
-    "stamp_numberblocks",
-    "stamp_numberblocks610",
-    "stamp_carbot",
-    "step1",
-    "step2",
-    "step3",
-    "step4",
-)
-FIXED_LOCATION: dict[str, Any] = {
-    "id": "gangdong-sangil",
-    "name": "서울 강동구 상일동",
-    "lat": 37.5566,
-    "lon": 127.1654,
-}
+TIME_RE = re.compile(PATTERNS["time"].removesuffix("$") + r"\Z")
+DATE_RE = re.compile(PATTERNS["date"].removesuffix("$") + r"\Z")
+_SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
+_MAX_IMAGE_LEN = LIMITS["maxImageLength"]
+_CHILD_MAX = LIMITS["childNameMaxLength"]
+_SCHOOL_MAX = LIMITS["schoolLabelMaxLength"]
+_LOC_ID_MAX = LIMITS["locationIdMaxLength"]
+_LOC_NAME_MAX = LIMITS["locationNameMaxLength"]
+_LEGACY_REPLACED_NAME = DEFAULTS["legacyReplacedChildName"]
+_DEFAULT_CHILD_NAME = DEFAULTS["childName"]
 
 MIME_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -65,15 +62,15 @@ MIME_TYPES = {
 }
 
 
-def default_dashboard_state(today_str: str | None = None) -> dict[str, Any]:
+def default_dashboard_state(today_str: str | None = None, *, clock: ClockPort | None = None) -> dict[str, Any]:
     """Return the initial validated dashboard state for a family tablet."""
-    day = today_str or dt.date.today().isoformat()
+    day = today_str or (clock.today_iso() if clock is not None else dt.date.today().isoformat())
     return {
-        "theme": "babyshark",
-        "childName": "친구야",
-        "schoolLabel": "어린이집",
-        "departureTime": "08:50",
-        "prepStartTime": "07:50",
+        "theme": DEFAULTS["theme"],
+        "childName": _DEFAULT_CHILD_NAME,
+        "schoolLabel": DEFAULTS["schoolLabel"],
+        "departureTime": DEFAULTS["departureTime"],
+        "prepStartTime": DEFAULTS["prepStartTime"],
         "stepsCompleted": [False, False, False, False],
         "lastStampedDate": day,
         "location": dict(FIXED_LOCATION),
@@ -83,23 +80,27 @@ def default_dashboard_state(today_str: str | None = None) -> dict[str, Any]:
     }
 
 
+def _check_utf8(value: str) -> None:
+    if not value.isascii() and _SURROGATE_RE.search(value) is not None:
+        raise ValueError("Invalid Unicode surrogate")
+
+
 def _require_str(value: Any, name: str, *, min_len: int = 1, max_len: int = 40) -> str:
-    if not isinstance(value, str):
+    if type(value) is not str:
         raise ValueError(f"{name} must be a string")
+    _check_utf8(value)
     stripped = value.strip()
     if len(stripped) < min_len or len(stripped) > max_len:
         raise ValueError(f"{name} length must be between {min_len} and {max_len}")
     return stripped
 
 
-def validate_dashboard_state(payload: dict[str, Any]) -> dict[str, Any]:
-    """Validate incoming dashboard state against contracts/api/dashboard_state.schema.json."""
-    if not isinstance(payload, dict):
+def validate_dashboard_state(payload: dict[str, Any], *, clock: ClockPort | None = None) -> dict[str, Any]:
+    """Validate and normalize incoming v1 dashboard state."""
+    if type(payload) is not dict:
         raise ValueError("State payload must be a JSON object")
-    # Validate transport encoding before either the memory or disk commit.
-    json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
 
-    defaults = default_dashboard_state()
+    defaults = default_dashboard_state(clock=clock)
     merged = {**defaults, **payload}
 
     allowed_top_keys = set(defaults.keys())
@@ -108,28 +109,28 @@ def validate_dashboard_state(payload: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(f"Unsupported state fields: {sorted(extra_keys)}")
 
     theme = merged["theme"]
-    if theme not in SUPPORTED_THEMES:
+    if type(theme) is not str or theme not in SUPPORTED_THEMES:
         raise ValueError(f"Invalid theme {theme!r}; expected one of {SUPPORTED_THEMES}")
 
-    child_name = _require_str(merged["childName"], "childName", min_len=1, max_len=20)
-    if child_name == "우리 딸":
+    child_name = _require_str(merged["childName"], "childName", min_len=1, max_len=_CHILD_MAX)
+    if child_name == _LEGACY_REPLACED_NAME:
         child_name = defaults["childName"]
-    school_label = _require_str(merged["schoolLabel"], "schoolLabel", min_len=1, max_len=20)
+    school_label = _require_str(merged["schoolLabel"], "schoolLabel", min_len=1, max_len=_SCHOOL_MAX)
 
     departure_time = merged["departureTime"]
-    if not isinstance(departure_time, str) or not TIME_RE.fullmatch(departure_time):
+    if type(departure_time) is not str or not TIME_RE.match(departure_time):
         raise ValueError(f"Invalid departureTime {departure_time!r}; expected HH:MM")
 
     prep_start_time = merged["prepStartTime"]
-    if not isinstance(prep_start_time, str) or not TIME_RE.fullmatch(prep_start_time):
+    if type(prep_start_time) is not str or not TIME_RE.match(prep_start_time):
         raise ValueError(f"Invalid prepStartTime {prep_start_time!r}; expected HH:MM")
 
     steps = merged["stepsCompleted"]
-    if not isinstance(steps, list) or len(steps) != 4 or not all(isinstance(v, bool) for v in steps):
+    if type(steps) is not list or len(steps) != 4 or not all(type(v) is bool for v in steps):
         raise ValueError("stepsCompleted must be an array of 4 booleans")
 
     last_date = merged["lastStampedDate"]
-    if not isinstance(last_date, str) or not DATE_RE.fullmatch(last_date):
+    if type(last_date) is not str or not DATE_RE.match(last_date):
         raise ValueError(f"Invalid lastStampedDate {last_date!r}; expected YYYY-MM-DD")
 
     try:
@@ -138,27 +139,27 @@ def validate_dashboard_state(payload: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("lastStampedDate must be a real calendar date") from exc
 
     loc = merged["location"]
-    if not isinstance(loc, dict):
+    if type(loc) is not dict:
         raise ValueError("location must be an object")
     extra_loc_keys = set(loc.keys()) - {"id", "name", "lat", "lon"}
     if extra_loc_keys:
         raise ValueError(f"Unsupported location fields: {sorted(extra_loc_keys)}")
-    _require_str(loc.get("id"), "location.id", min_len=1, max_len=32)
-    _require_str(loc.get("name"), "location.name", min_len=1, max_len=40)
+    _require_str(loc.get("id"), "location.id", min_len=1, max_len=_LOC_ID_MAX)
+    _require_str(loc.get("name"), "location.name", min_len=1, max_len=_LOC_NAME_MAX)
     lat = loc.get("lat")
     lon = loc.get("lon")
-    if isinstance(lat, bool) or not isinstance(lat, (int, float)) or not (-90.0 <= float(lat) <= 90.0):
+    if type(lat) not in (int, float) or not math.isfinite(lat) or not (-90.0 <= float(lat) <= 90.0):
         raise ValueError("location.lat must be a number in [-90, 90]")
-    if isinstance(lon, bool) or not isinstance(lon, (int, float)) or not (-180.0 <= float(lon) <= 180.0):
+    if type(lon) not in (int, float) or not math.isfinite(lon) or not (-180.0 <= float(lon) <= 180.0):
         raise ValueError("location.lon must be a number in [-180, 180]")
 
     sound_enabled = merged["soundEnabled"]
     tts_enabled = merged["ttsEnabled"]
-    if not isinstance(sound_enabled, bool) or not isinstance(tts_enabled, bool):
+    if type(sound_enabled) is not bool or type(tts_enabled) is not bool:
         raise ValueError("soundEnabled and ttsEnabled must be booleans")
 
     raw_images = merged["customImages"]
-    if not isinstance(raw_images, dict):
+    if type(raw_images) is not dict:
         raise ValueError("customImages must be an object")
     extra_img_keys = set(raw_images.keys()) - set(CUSTOM_IMAGE_KEYS)
     if extra_img_keys:
@@ -166,8 +167,10 @@ def validate_dashboard_state(payload: dict[str, Any]) -> dict[str, Any]:
     clean_images: dict[str, str | None] = {}
     for key in CUSTOM_IMAGE_KEYS:
         val = raw_images.get(key)
-        if val is not None and (not isinstance(val, str) or len(val) > 2_000_000):
-            raise ValueError(f"customImages.{key} must be null or a string <= 2,000,000 characters")
+        if val is not None:
+            if type(val) is not str or len(val) > _MAX_IMAGE_LEN:
+                raise ValueError(f"customImages.{key} must be null or a string <= 2,000,000 characters")
+            _check_utf8(val)
         clean_images[key] = val
 
     return {
@@ -185,140 +188,252 @@ def validate_dashboard_state(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def make_handler(web_dir: Path, store: dict[str, Any], state_file: Path | None = None,
-                 state_v2_file: Path | None = None):
-    """Create a request handler serving static PWA files and dashboard state endpoints."""
-    web_root = web_dir.resolve()
-    v2_store = StateV2Store(state_v2_file)
-    legacy_write_lock = threading.Lock()
-    legacy_state_available = False
-    legacy_read_failed = False
-    if "state" not in store:
-        if state_file is not None:
-            try:
-                loaded = decode_json(state_file.read_text(encoding="utf-8"))
-                if not isinstance(loaded, dict) or set(loaded) != set(default_dashboard_state()):
-                    raise ValueError("Incomplete saved state")
-                store["state"] = validate_dashboard_state(loaded)
-                legacy_state_available = True
-            except FileNotFoundError:
-                store["state"] = default_dashboard_state()
-            except (OSError, ValueError, RecursionError, OverflowError):
-                store["state"] = default_dashboard_state()
-                legacy_read_failed = True
-        else:
-            store["state"] = default_dashboard_state()
+def _clone_v1(state: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **state,
+        "stepsCompleted": list(state["stepsCompleted"]),
+        "location": dict(state["location"]),
+        "customImages": dict(state["customImages"]),
+    }
 
-    def save_legacy(payload):
-        nonlocal legacy_state_available
-        with legacy_write_lock:
-            if legacy_read_failed:
+
+class LegacyStateStore:
+    """Thread-safe v1 dashboard state store backed by an injectable StatePort."""
+
+    def __init__(
+        self,
+        state_file: Path | None = None,
+        *,
+        port: StatePort | None = None,
+        clock: ClockPort | None = None,
+        backing_store: dict[str, Any] | None = None,
+    ) -> None:
+        self._port = port if port is not None else (JsonFilePort(state_file, indent=2) if state_file is not None else None)
+        self._clock = clock if clock is not None else SystemClock()
+        self._backing_store = backing_store
+        self._lock = threading.Lock()
+        self._available = False
+        self._read_failed = False
+
+        if backing_store is not None and "state" in backing_store:
+            self._state = validate_dashboard_state(backing_store["state"], clock=self._clock)
+        elif self._port is not None:
+            try:
+                loaded = self._port.load()
+                if loaded is None:
+                    self._state = default_dashboard_state(clock=self._clock)
+                else:
+                    if type(loaded) is not dict or set(loaded) != set(default_dashboard_state(clock=self._clock)):
+                        raise ValueError("Incomplete saved state")
+                    self._state = validate_dashboard_state(loaded, clock=self._clock)
+                    self._available = True
+            except (OSError, UnicodeError, ValueError, RecursionError, OverflowError):
+                self._state = default_dashboard_state(clock=self._clock)
+                self._read_failed = True
+        else:
+            self._state = default_dashboard_state(clock=self._clock)
+
+        if self._backing_store is not None and "state" not in self._backing_store:
+            self._backing_store["state"] = _clone_v1(self._state)
+        self._cached_bytes = (
+            b"" if self._read_failed
+            else json.dumps(self._state, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        )
+
+    @property
+    def available(self) -> bool:
+        with self._lock:
+            return self._available
+
+    def read(self) -> dict[str, Any]:
+        with self._lock:
+            if self._read_failed:
                 raise StateV2Error(500, "STATE_READ_FAILED")
-            previous = store["state"]
+            return _clone_v1(self._state)
+
+    def read_json_bytes(self) -> bytes:
+        with self._lock:
+            if self._read_failed:
+                raise StateV2Error(500, "STATE_READ_FAILED")
+            return self._cached_bytes
+
+    def update(self, payload: Any) -> dict[str, Any]:
+        with self._lock:
+            if self._read_failed:
+                raise StateV2Error(500, "STATE_READ_FAILED")
+            if type(payload) is not dict:
+                raise ValueError("State payload must be a JSON object")
+            previous = self._state
             candidate = {**previous, **payload}
-            if isinstance(payload.get("customImages"), dict):
+            if type(payload.get("customImages")) is dict:
                 candidate["customImages"] = {**previous["customImages"], **payload["customImages"]}
-            validated = validate_dashboard_state(candidate)
-            if state_file is not None:
-                atomic_write_json(state_file, validated, indent=2)
-                legacy_state_available = True
-            store["state"] = validated
-            return validated
+            validated = validate_dashboard_state(candidate, clock=self._clock)
+            encoded = json.dumps(validated, ensure_ascii=False, allow_nan=False).encode("utf-8")
+            if self._port is not None:
+                self._port.save(validated)
+                self._available = True
+            self._state = validated
+            self._cached_bytes = encoded
+            if self._backing_store is not None:
+                self._backing_store["state"] = _clone_v1(validated)
+            return _clone_v1(validated)
+
+
+def _json_response(status: int, body: bytes) -> tuple[int, dict[str, str], bytes]:
+    return (
+        status,
+        {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Length": str(len(body)),
+        },
+        body,
+    )
+
+
+def _json_error(status: int, code: str) -> tuple[int, dict[str, str], bytes]:
+    return _json_response(status, json.dumps({"ok": False, "error": code}, ensure_ascii=False).encode("utf-8"))
+
+
+class DashboardRouter:
+    """Framework-agnostic HTTP router operating over injected stores and asset port."""
+
+    def __init__(
+        self,
+        legacy_store: LegacyStateStore,
+        v2_store: StateV2Store,
+        asset_port: AssetPort,
+        *,
+        items_store: dict[str, Any] | None = None,
+    ) -> None:
+        self.legacy_store = legacy_store
+        self.v2_store = v2_store
+        self.asset_port = asset_port
+        self.items_store = items_store if items_store is not None else {}
+
+    def handle_get(self, path: str) -> tuple[int, dict[str, str], bytes]:
+        req_path = urlparse(path).path
+        if req_path == "/api/health":
+            payload = {
+                "ok": True,
+                "items": len(self.items_store.get("items", [])),
+                "app": "family_dashboard",
+                "themes": list(SUPPORTED_THEMES),
+                "stateApiVersions": [1, 2],
+                "legacyStateAvailable": self.legacy_store.available,
+            }
+            return _json_response(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+
+        if req_path == "/api/state":
+            try:
+                return _json_response(200, self.legacy_store.read_json_bytes())
+            except StateV2Error as exc:
+                return _json_error(exc.status, exc.code)
+
+        if req_path == "/api/v2/state":
+            try:
+                return _json_response(200, self.v2_store.read_json_bytes())
+            except StateV2Error as exc:
+                return _json_error(exc.status, exc.code)
+
+        rel_path = "index.html" if req_path == "/" else unquote(req_path).lstrip("/")
+        asset = self.asset_port.read_asset(rel_path)
+        if asset is None:
+            return 404, {}, b""
+        body, mime = asset
+        return (
+            200,
+            {
+                "Content-Type": mime,
+                "Cache-Control": "no-cache",
+                "Content-Length": str(len(body)),
+            },
+            body,
+        )
+
+    def handle_post_json(self, path: str, raw: bytes) -> tuple[int, dict[str, str], bytes]:
+        req_path = urlparse(path).path
+        if req_path not in ("/api/state", "/api/v2/state"):
+            return 404, {}, b""
+        try:
+            payload = json_decode(raw.decode("utf-8"))
+        except (ValueError, UnicodeError, RecursionError, OverflowError):
+            return _json_error(400, "INVALID_STATE")
+
+        if req_path == "/api/v2/state":
+            try:
+                result = self.v2_store.write(payload)
+            except (ValueError, RecursionError, OverflowError):
+                return _json_error(400, "INVALID_STATE")
+            except StateV2Error as exc:
+                return _json_error(exc.status, exc.code)
+            return _json_response(200, json.dumps(result, ensure_ascii=False).encode("utf-8"))
+
+        try:
+            validated = self.legacy_store.update(payload)
+        except (ValueError, RecursionError, OverflowError):
+            return _json_error(400, "INVALID_STATE")
+        except StateV2Error as exc:
+            return _json_error(exc.status, exc.code)
+        except OSError:
+            return _json_error(500, "Unable to persist dashboard state")
+        return _json_response(200, json.dumps(validated, ensure_ascii=False).encode("utf-8"))
+
+
+# Keep decode_json imported at module scope for handle_post_json
+from .json_store import decode_json as json_decode  # noqa: E402
+
+
+def make_handler(
+    web_dir: Path,
+    store: dict[str, Any],
+    state_file: Path | None = None,
+    state_v2_file: Path | None = None,
+):
+    """Create a request handler serving static PWA files and dashboard state endpoints."""
+    legacy_store = LegacyStateStore(state_file=state_file, backing_store=store)
+    v2_store = StateV2Store(state_v2_file)
+    asset_port = FilesystemAssetPort(web_dir, MIME_TYPES)
+    router = DashboardRouter(legacy_store, v2_store, asset_port, items_store=store)
 
     class Handler(BaseHTTPRequestHandler):
-        def _send_json(self, status: int, payload: dict[str, Any]) -> None:
-            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        def _write_response(self, status: int, headers: dict[str, str], body: bytes) -> None:
             self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Length", str(len(body)))
+            for key, value in headers.items():
+                self.send_header(key, value)
             self.end_headers()
-            try:
-                self.wfile.write(body)
-            except (BrokenPipeError, ConnectionResetError):
-                pass
+            if body:
+                try:
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
 
         def do_GET(self) -> None:
-            req_path = urlparse(self.path).path
-            if req_path == "/api/health":
-                self._send_json(
-                    200,
-                    {
-                        "ok": True,
-                        "items": len(store.get("items", [])),
-                        "app": "family_dashboard",
-                        "themes": list(SUPPORTED_THEMES),
-                        "stateApiVersions": [1, 2],
-                        "legacyStateAvailable": legacy_state_available,
-                    },
-                )
-                return
-
-            if req_path == "/api/state":
-                if legacy_read_failed:
-                    self._send_json(500, {"ok": False, "error": "STATE_READ_FAILED"})
-                else:
-                    self._send_json(200, store["state"])
-                return
-
-            if req_path == "/api/v2/state":
-                try:
-                    self._send_json(200, v2_store.read())
-                except StateV2Error as exc:
-                    self._send_json(exc.status, {"ok": False, "error": exc.code})
-                return
-
-            rel_path = "index.html" if req_path == "/" else unquote(req_path).lstrip("/")
-            target = (web_root / rel_path).resolve()
-            if not target.is_relative_to(web_root) or not target.is_file():
-                self.send_response(404)
-                self.end_headers()
-                return
-
-            mime = MIME_TYPES.get(target.suffix.lower(), "application/octet-stream")
-            body = target.read_bytes()
-            self.send_response(200)
-            self.send_header("Content-Type", mime)
-            self.send_header("Cache-Control", "no-cache")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            status, headers, body = router.handle_get(self.path)
+            self._write_response(status, headers, body)
 
         def do_POST(self) -> None:
             req_path = urlparse(self.path).path
-            if req_path == "/api/v2/state":
-                self._post_v2()
+            if req_path not in ("/api/state", "/api/v2/state"):
+                self._write_response(404, {}, b"")
                 return
-            if req_path != "/api/state":
-                self.send_response(404)
-                self.end_headers()
-                return
-
             try:
                 raw = self._read_body()
-                if raw is None:
-                    return
-                payload = decode_json(raw.decode("utf-8"))
-                if not isinstance(payload, dict):
-                    raise ValueError("State payload must be a JSON object")
-                validated = save_legacy(payload)
-            except (ValueError, RecursionError, OverflowError):
-                self._send_json(400, {"ok": False, "error": "INVALID_STATE"})
-                return
             except StateV2Error as exc:
-                self._send_json(exc.status, {"ok": False, "error": exc.code})
+                status, headers, body = _json_error(exc.status, exc.code)
+                self._write_response(status, headers, body)
                 return
-
-            except OSError:
-                self._send_json(500, {"ok": False, "error": "Unable to persist dashboard state"})
+            if raw is None:
                 return
-            self._send_json(200, validated)
+            status, headers, body = router.handle_post_json(self.path, raw)
+            self._write_response(status, headers, body)
 
         def _reject_upload(self, status: int, code: str) -> None:
             # Windows may reset the connection before the client receives the
             # error if we close a socket with unread request bytes.
-            self._send_json(status, {"ok": False, "error": code})
+            s, headers, body = _json_error(status, code)
+            self._write_response(s, headers, body)
             try:
                 self.wfile.flush()
                 self.connection.shutdown(socket.SHUT_WR)
@@ -354,20 +469,6 @@ def make_handler(web_dir: Path, store: dict[str, Any], state_file: Path | None =
                 raise StateV2Error(400, "INVALID_STATE")
             return raw
 
-        def _post_v2(self) -> None:
-            try:
-                raw = self._read_body()
-                if raw is None:
-                    return
-                payload = decode_json(raw.decode("utf-8"))
-                result = v2_store.write(payload)
-            except (ValueError, RecursionError, OverflowError):
-                self._send_json(400, {"ok": False, "error": "INVALID_STATE"})
-            except StateV2Error as exc:
-                self._send_json(exc.status, {"ok": False, "error": exc.code})
-            else:
-                self._send_json(200, result)
-
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             return
 
@@ -391,8 +492,10 @@ def start_server(
     backing_store = store if store is not None else {"items": []}
     if state_file is not None and state_v2_file is not None and state_file.resolve() == state_v2_file.resolve():
         raise ValueError("v1 and v2 state files must be distinct")
-    return DashboardHTTPServer((host, port), make_handler(web_dir, backing_store, state_file=state_file,
-                                                          state_v2_file=state_v2_file))
+    return DashboardHTTPServer(
+        (host, port),
+        make_handler(web_dir, backing_store, state_file=state_file, state_v2_file=state_v2_file),
+    )
 
 
 def _discover_lan_ips() -> list[str]:
@@ -434,8 +537,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Runtime state JSON file path (default: .local/dashboard_state.json)",
     )
-    parser.add_argument("--state-v2-file", default=None,
-                        help="Optional v2 mirror path (default: .local/dashboard_state_v2.json)")
+    parser.add_argument(
+        "--state-v2-file",
+        default=None,
+        help="Optional v2 mirror path (default: .local/dashboard_state_v2.json)",
+    )
     return parser
 
 
@@ -446,8 +552,9 @@ def main(argv: list[str] | None = None) -> int:
     web_dir = project_root / "web"
     state_file = Path(args.state_file).expanduser() if args.state_file else default_state_file(project_root)
     state_v2_file = Path(args.state_v2_file).expanduser() if args.state_v2_file else default_state_v2_file(project_root)
-    server = start_server(web_dir, host=args.host, port=args.port, state_file=state_file,
-                          state_v2_file=state_v2_file)
+    server = start_server(
+        web_dir, host=args.host, port=args.port, state_file=state_file, state_v2_file=state_v2_file
+    )
     actual_port = server.server_port
 
     address = "127.0.0.1" if args.host == "0.0.0.0" else server.server_address[0]

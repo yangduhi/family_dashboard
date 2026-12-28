@@ -1,6 +1,6 @@
 # ARCHITECTURE — family_dashboard
 
-모듈 책임과 데이터 경계를 정의합니다. 제품 계약은 [PRD](../product/PRD.md), 기본 보드는 [FEAT-001](../features/FEAT-001-initial.md), 가족 준비물은 [FEAT-002](../features/FEAT-002-kidsnote-supplies.md), R6 두 루틴은 [FEAT-004](../features/FEAT-004-after-school-routine.md)를 따릅니다.
+모듈 책임과 데이터 경계를 정의합니다. 제품 계약은 [PRD](../product/PRD.md), 재구현 명세는 [CLEAN_ROOM_SPEC](CLEAN_ROOM_SPEC.md), 기본 보드는 [FEAT-001](../features/FEAT-001-initial.md), 가족 준비물은 [FEAT-002](../features/FEAT-002-kidsnote-supplies.md), R6 두 루틴은 [FEAT-004](../features/FEAT-004-after-school-routine.md)를 따릅니다.
 
 ## 1. 모듈 경계
 - **정적 PWA (`web/`)**: Vanilla HTML/CSS/ES Modules로 구성합니다. `assets.js`는 설정된 서울 지역의 `FIXED_LOCATION`과 내장 그림을 제공합니다. `media_store.js`는 테마·행동별 GIF/WebP와 ZIP 가져오기, 세션별 랜덤 선택을 담당합니다. 공개 기본 호칭은 `친구야`이며 사용자 호칭은 부모 설정에서 편집합니다.

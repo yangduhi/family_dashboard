@@ -363,3 +363,67 @@ def test_local_backup_keys_are_not_api_state_fields(state_validator, write_valid
     v2_write_request["state"][key] = "local snapshot"
     assert not state_validator.is_valid(v2_write_request["state"])
     assert not write_validator.is_valid(v2_write_request)
+
+
+def test_zero_dep_validator_matches_jsonschema_oracle(state_validator, v2_write_request):
+    import random
+    from app import state_v2
+
+    rng = random.Random(20261229)
+    base = v2_write_request["state"]
+
+    def make_case(i: int):
+        doc = copy.deepcopy(base)
+        kind = i % 15
+        if kind == 1:
+            doc["schemaVersion"] = rng.choice([1, 2, 2.0, "2", True, None])
+        elif kind == 2:
+            doc["revision"] = rng.choice([0, 0.0, 7.0, -1, 2**53 - 1, 2**53, True, "1"])
+        elif kind == 3:
+            doc["preferences"]["theme"] = rng.choice([*THEMES, "unknown", "", None])
+        elif kind == 4:
+            doc["preferences"]["childName"] = rng.choice(["친구야", "   ", "😀" * 20, "😀" * 21, "", 123])
+        elif kind == 5:
+            doc["preferences"]["departureTime"] = rng.choice(["08:50", "08:50\n", "25:00", "8:50", None])
+        elif kind == 6:
+            doc["preferences"]["location"]["lat"] = rng.choice([37.5, -90, 90, -90.1, 90.1, True, "37"])
+        elif kind == 7:
+            doc["afterSchoolImages"]["shoes_away"] = rng.choice([
+                None, IMAGE, IMAGE + "\n", IMAGE + "\r\n", "", "https://x.invalid/a.png", "blob:1", "legacy",
+            ])
+        elif kind == 8:
+            t = rng.choice(THEMES)
+            s = rng.choice(AFTER)
+            doc["afterSchoolImagesByTheme"] = {t: {s: rng.choice([None, IMAGE, IMAGE + "\n", "http://x"])}}
+        elif kind == 9:
+            d = rng.choice(["2026-02-29", "2028-02-29", "1900-02-29", "2000-02-29", "2026-12-29\n", "bad"])
+            doc["days"] = {d: copy.deepcopy(base["days"]["2028-02-29"])}
+        elif kind == 10:
+            run = doc["days"]["2028-02-29"]["after_school"]
+            run["steps"]["outerwear_away"] = rng.choice(["pending", "done", "skipped", "invalid"])
+            run["doneOrder"] = rng.choice([[], ["outerwear_away"], ["shoes_away", "shoes_away"]])
+        elif kind == 11:
+            run = doc["days"]["2028-02-29"]["morning"]
+            run["mediaSelectionByTheme"] = {
+                rng.choice([*THEMES, "bad"]): {rng.choice([*MORNING, "bad"]): rng.choice([None, "rec-1", "blob:1", "DATA:x", ""])}
+            }
+        elif kind == 12:
+            doc["afterSchoolSettings"] = {
+                "theme": rng.choice([*THEMES, "bad"]),
+                "childName": rng.choice(["하원", "", "가" * 21]),
+                "soundEnabled": rng.choice([True, False, 1]),
+                "ttsEnabled": False,
+                "feedback": {"finalJingle": True, "reduceMotion": False},
+                "customImages": {rng.choice([*AFTER_CUSTOM_IMAGE_KEYS, "step1"]): rng.choice([None, "legacy", IMAGE])},
+            }
+        elif kind == 13:
+            doc["extra"] = 1
+        elif kind == 14:
+            doc.pop(rng.choice(["preferences", "feedback", "afterSchoolImages", "days"]), None)
+        return doc
+
+    for i in range(520):
+        candidate = make_case(i)
+        expected = state_validator.is_valid(candidate)
+        actual = state_v2.STATE_VALIDATOR.is_valid(candidate)
+        assert actual is expected, f"Mismatch at case {i}: oracle={expected}, zero_dep={actual}, doc={candidate!r}"

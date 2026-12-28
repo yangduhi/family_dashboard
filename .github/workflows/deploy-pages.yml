@@ -45,6 +45,8 @@ jobs:
           python -m pip install -e ".[dev]"
       - name: Install Playwright Chromium
         run: python -m playwright install --with-deps chromium
+      - name: Check domain spec sync
+        run: python -m app.domain_sync --check
       - name: Run full verification suite
         run: python -m pytest tests -q -p no:cacheprovider
       - name: Prepare versioned web bundle

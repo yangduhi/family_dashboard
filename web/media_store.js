@@ -7,8 +7,6 @@ import { MORNING_STEP_IDS, THEME_IDS } from "./routines.js?release=v43";
 export const MEDIA_DB_NAME = "family_dashboard_media_v1";
 export const MEDIA_DB_VERSION = 1;
 export const MEDIA_STORE_NAME = "mediaPool";
-export const STEP_IDS = MORNING_STEP_IDS;
-export const SUPPORTED_THEMES = THEME_IDS;
 export const MAX_ZIP_ENTRY_BYTES = 52_428_800; // 50 MB per animation file
 
 const IMAGE_MIME_BY_EXT = Object.freeze({
@@ -20,12 +18,18 @@ const IMAGE_MIME_BY_EXT = Object.freeze({
   ".svg": "image/svg+xml",
 });
 
+function asString(value) {
+  if (typeof value === "string") return value;
+  if (value == null || typeof value === "symbol") return "";
+  try { return String(value); } catch { return ""; }
+}
+
 export function createEmptyMediaBuckets() {
-  return Object.fromEntries(STEP_IDS.map((step) => [step, []]));
+  return Object.fromEntries(MORNING_STEP_IDS.map((step) => [step, []]));
 }
 
 export function normalizeRelPath(rawPath) {
-  return String(rawPath || "")
+  return asString(rawPath)
     .replace(/\\/g, "/")
     .replace(/^\.\//, "")
     .replace(/^\/+/, "")
@@ -43,14 +47,14 @@ export function buildMediaRecordId(theme, step, relPath) {
 }
 
 export function getImageMimeType(fileName) {
-  const lower = String(fileName || "").toLowerCase();
+  const lower = asString(fileName).toLowerCase();
   const dotIdx = lower.lastIndexOf(".");
   if (dotIdx < 0) return null;
   return IMAGE_MIME_BY_EXT[lower.slice(dotIdx)] || null;
 }
 
 export function resolveUploadedImageMime(file) {
-  return String(file?.type || getImageMimeType(file?.name) || "").toLowerCase();
+  return asString(file?.type || getImageMimeType(file?.name)).toLowerCase();
 }
 
 const POSTER_DIRECTORY = /(^|\/)posters?\//i;
@@ -72,6 +76,28 @@ export function matchNumberblocksThemes(relPath) {
   return { is610, is15, isGeneric };
 }
 
+const THEME_NAME_RE = {
+  babyshark: /아기상어|(?:아빠|엄마|할머니|할아버지)상어|shark/i,
+  pororo: /뽀로로|pororo|crong|eddy|loopy|petty/i,
+  tayo: /타요|로기|라니|가니|(?:^|[\/_.-])(?:tayo|rogi|lani|gani)(?=$|[\/_.-])/i,
+  carbot: CARBOT_THEME_RE,
+};
+
+/** Detect theme(s) from a relative media path. In strict mode, returns null on ambiguity. */
+export function detectThemeInPath(relPath, fallbackTheme = "pororo", { strict = false } = {}) {
+  const themes = ["babyshark", "pororo", "tayo", "carbot"].filter((theme) => THEME_NAME_RE[theme].test(relPath));
+  const nb = matchNumberblocksThemes(relPath);
+  if (nb.is610) themes.push("numberblocks610");
+  if (nb.is15) themes.push("numberblocks");
+  else if (nb.isGeneric) themes.push(fallbackTheme === "numberblocks610" ? "numberblocks610" : "numberblocks");
+  if (strict) {
+    if (themes.length > 1) return null;
+    return themes[0] || fallbackTheme;
+  }
+  if (nb.is610 && nb.is15) return null;
+  return themes[0] || (THEME_IDS.includes(fallbackTheme) ? fallbackTheme : "pororo");
+}
+
 /**
  * Classify a ZIP or batch-uploaded image path into { theme, step, relPath, displayName, mimeType }.
  * Returns null for macOS metadata, hidden files, poster PNGs, unsupported extensions, or unknown steps.
@@ -86,26 +112,8 @@ export function classifyMediaPath(entryPath, fallbackTheme = "pororo") {
   const mimeType = getImageMimeType(relPath);
   if (!mimeType) return null;
 
-  let theme = SUPPORTED_THEMES.includes(fallbackTheme) ? fallbackTheme : "pororo";
-  if (/아기상어|(?:아빠|엄마|할머니|할아버지)상어|shark/i.test(relPath)) {
-    theme = "babyshark";
-  } else if (/뽀로로|pororo|crong|eddy|loopy|petty/i.test(relPath)) {
-    theme = "pororo";
-  } else if (/타요|로기|라니|가니|(?:^|[/_.-])(?:tayo|rogi|lani|gani)(?=$|[/_.-])/i.test(relPath)) {
-    theme = "tayo";
-  } else if (CARBOT_THEME_RE.test(relPath)) {
-    theme = "carbot";
-  } else {
-    const nb = matchNumberblocksThemes(relPath);
-    if (nb.is610 && nb.is15) return null;
-    if (nb.is610) {
-      theme = "numberblocks610";
-    } else if (nb.is15) {
-      theme = "numberblocks";
-    } else if (nb.isGeneric) {
-      theme = theme === "numberblocks610" ? "numberblocks610" : "numberblocks";
-    }
-  }
+  const theme = detectThemeInPath(relPath, fallbackTheme);
+  if (!theme) return null;
 
   let step = null;
   if (/breakfast|01[_-]?breakfast|아침/i.test(relPath)) {
@@ -141,6 +149,7 @@ const CRC32_TABLE = (() => {
 })();
 
 export function crc32(bytes) {
+  if (!bytes || typeof bytes.length !== "number") return 0;
   let crc = 0xffffffff;
   for (let i = 0; i < bytes.length; i += 1) {
     crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
@@ -207,7 +216,8 @@ async function inflateDeflateRaw(compressedBytes, expectedSize) {
  * Stream-parse ZIP entries via Central Directory and File.slice() without loading whole archive in RAM.
  */
 export async function* parseZipEntries(source, options = {}) {
-  const shouldReadEntry = typeof options.shouldReadEntry === "function" ? options.shouldReadEntry : () => true;
+  const opts = options && typeof options === "object" ? options : {};
+  const shouldReadEntry = typeof opts.shouldReadEntry === "function" ? opts.shouldReadEntry : () => true;
   const totalLen = getSourceLength(source);
   if (totalLen < 22) {
     throw new Error("올바른 ZIP 파일이 아닙니다.");
@@ -348,7 +358,7 @@ export function pickRandomFromPool(items, rng = Math.random, excludeId = null) {
 
 export function buildStepMediaSelection(poolByStep, rng = Math.random, prevSelection = null) {
   const out = {};
-  STEP_IDS.forEach((stepId) => {
+  MORNING_STEP_IDS.forEach((stepId) => {
     const excludeId = prevSelection?.[stepId]?.id || null;
     out[stepId] = pickRandomFromPool(poolByStep?.[stepId] || [], rng, excludeId);
   });
@@ -356,20 +366,14 @@ export function buildStepMediaSelection(poolByStep, rng = Math.random, prevSelec
 }
 
 /* ---------- Browser IndexedDB Storage ---------- */
-export function openMediaDb() {
-  if (typeof indexedDB === "undefined") {
+export function openIndexedDb(name, version, onUpgrade, idb = globalThis.indexedDB) {
+  if (!idb) {
     return Promise.reject(new Error("IndexedDB를 지원하지 않는 환경입니다."));
   }
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(MEDIA_DB_NAME, MEDIA_DB_VERSION);
+    const req = idb.open(name, version);
     let blocked = false;
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(MEDIA_STORE_NAME)) {
-        const store = db.createObjectStore(MEDIA_STORE_NAME, { keyPath: "id" });
-        store.createIndex("byThemeStep", ["theme", "step"], { unique: false });
-      }
-    };
+    req.onupgradeneeded = () => onUpgrade(req.result);
     req.onsuccess = () => {
       if (blocked) { req.result.close(); return; }
       req.result.onversionchange = () => req.result.close();
@@ -381,6 +385,32 @@ export function openMediaDb() {
       reject(new Error("다른 탭에서 미디어 저장소를 사용하고 있습니다."));
     };
   });
+}
+
+export async function runIdbTransaction(openDb, storeName, mode, work, errorMessage = "미디어 저장에 실패했습니다.") {
+  const db = await openDb();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(storeName, mode);
+      let result;
+      tx.oncomplete = () => resolve(result);
+      tx.onerror = () => reject(tx.error || new Error(errorMessage));
+      tx.onabort = () => reject(tx.error || new Error(errorMessage));
+      try { work(tx.objectStore(storeName), (value) => { result = value; }); }
+      catch (error) { tx.abort(); reject(error); }
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export function openMediaDb(idb = globalThis.indexedDB) {
+  return openIndexedDb(MEDIA_DB_NAME, MEDIA_DB_VERSION, (db) => {
+    if (!db.objectStoreNames.contains(MEDIA_STORE_NAME)) {
+      const store = db.createObjectStore(MEDIA_STORE_NAME, { keyPath: "id" });
+      store.createIndex("byThemeStep", ["theme", "step"], { unique: false });
+    }
+  }, idb);
 }
 
 function requestPersistentStorage() {
@@ -396,104 +426,67 @@ function requestPersistentStorage() {
 export async function putMediaItems(items) {
   if (!Array.isArray(items) || items.length === 0) return 0;
   requestPersistentStorage();
-  const db = await openMediaDb();
-  try {
-    return await new Promise((resolve, reject) => {
-      const tx = db.transaction(MEDIA_STORE_NAME, "readwrite");
-      const store = tx.objectStore(MEDIA_STORE_NAME);
-      const now = Date.now();
-      tx.oncomplete = () => resolve(items.length);
-      tx.onerror = () => reject(tx.error || new Error("미디어 저장에 실패했습니다."));
-      tx.onabort = () => reject(tx.error || new Error("미디어 저장 트랜잭션이 중단되었습니다."));
-      try { items.forEach((item) => {
-        store.put({
-          id: item.id,
-          theme: item.theme,
-          step: item.step,
-          relPath: item.relPath,
-          displayName: item.displayName,
-          mimeType: item.mimeType,
-          size: item.size ?? item.blob?.size ?? 0,
-          blob: item.blob,
-          addedAt: item.addedAt ?? now,
-        });
-      }); } catch (error) { tx.abort(); reject(error); }
+  return runIdbTransaction(() => openMediaDb(), MEDIA_STORE_NAME, "readwrite", (store, done) => {
+    const now = Date.now();
+    items.forEach((item) => {
+      store.put({
+        id: item.id,
+        theme: item.theme,
+        step: item.step,
+        relPath: item.relPath,
+        displayName: item.displayName,
+        mimeType: item.mimeType,
+        size: item.size ?? item.blob?.size ?? 0,
+        blob: item.blob,
+        addedAt: item.addedAt ?? now,
+      });
     });
-  } finally {
-    db.close();
-  }
+    done(items.length);
+  });
 }
 
 export async function loadMediaPoolByTheme(themeId) {
-  const result = Object.fromEntries(SUPPORTED_THEMES.map((theme) => [theme, createEmptyMediaBuckets()]));
+  const result = Object.fromEntries(THEME_IDS.map((theme) => [theme, createEmptyMediaBuckets()]));
   if (typeof indexedDB === "undefined") return result;
 
-  const db = await openMediaDb();
-  try {
-    const records = await new Promise((resolve, reject) => {
-      const tx = db.transaction(MEDIA_STORE_NAME, "readonly");
-      const store = tx.objectStore(MEDIA_STORE_NAME);
-      const req = themeId === undefined ? store.getAll()
-        : store.index("byThemeStep").getAll(IDBKeyRange.bound([themeId], [themeId, []]));
-      req.onsuccess = () => resolve(req.result || []);
-      req.onerror = () => reject(req.error || new Error("미디어 목록 조회에 실패했습니다."));
-    });
-    records.forEach((rec) => {
-      if (!POSTER_DIRECTORY.test(rec.relPath) && Object.hasOwn(result, rec.theme)
-        && Object.hasOwn(result[rec.theme], rec.step)) {
-        result[rec.theme][rec.step].push(rec);
-      }
-    });
-    return result;
-  } finally {
-    db.close();
-  }
+  const records = await runIdbTransaction(() => openMediaDb(), MEDIA_STORE_NAME, "readonly", (store, done) => {
+    const req = themeId === undefined ? store.getAll()
+      : store.index("byThemeStep").getAll(IDBKeyRange.bound([themeId], [themeId, []]));
+    req.onsuccess = () => done(req.result || []);
+  }, "미디어 목록 조회에 실패했습니다.");
+  records.forEach((rec) => {
+    if (!POSTER_DIRECTORY.test(rec.relPath) && Object.hasOwn(result, rec.theme)
+      && Object.hasOwn(result[rec.theme], rec.step)) {
+      result[rec.theme][rec.step].push(rec);
+    }
+  });
+  return result;
 }
 
 export async function clearMediaBySlot(theme, step) {
-  const db = await openMediaDb();
-  try {
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(MEDIA_STORE_NAME, "readwrite");
-      const index = tx.objectStore(MEDIA_STORE_NAME).index("byThemeStep");
-      const req = index.openCursor(IDBKeyRange.only([theme, step]));
-      req.onsuccess = () => {
-        const cursor = req.result;
-        if (cursor) {
-          cursor.delete();
-          cursor.continue();
-        }
-      };
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error || new Error("슬롯 비우기에 실패했습니다."));
-      tx.onabort = () => reject(tx.error || new Error("슬롯 비우기가 중단되었습니다."));
-    });
-  } finally {
-    db.close();
-  }
+  return runIdbTransaction(() => openMediaDb(), MEDIA_STORE_NAME, "readwrite", (store) => {
+    const req = store.index("byThemeStep").openCursor(IDBKeyRange.only([theme, step]));
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (cursor) {
+        cursor.delete();
+        cursor.continue();
+      }
+    };
+  }, "슬롯 비우기에 실패했습니다.");
 }
 
 export async function clearMediaByTheme(theme) {
-  const db = await openMediaDb();
-  try {
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(MEDIA_STORE_NAME, "readwrite");
-      const store = tx.objectStore(MEDIA_STORE_NAME);
-      const req = store.index("byThemeStep").openCursor(IDBKeyRange.bound([theme], [theme, []]));
-      req.onsuccess = () => {
-        const cursor = req.result;
-        if (cursor) {
-          if (cursor.value?.theme === theme) {
-            cursor.delete();
-          }
-          cursor.continue();
+  return runIdbTransaction(() => openMediaDb(), MEDIA_STORE_NAME, "readwrite", (store) => {
+    const req = store.index("byThemeStep").openCursor(IDBKeyRange.bound([theme], [theme, []]));
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (cursor) {
+        if (cursor.value?.theme === theme) {
+          cursor.delete();
         }
-      };
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error || new Error("테마 풀 비우기에 실패했습니다."));
-      tx.onabort = () => reject(tx.error || new Error("테마 풀 비우기가 중단되었습니다."));
-    });
-  } finally {
-    db.close();
-  }
+        cursor.continue();
+      }
+    };
+  }, "테마 풀 비우기에 실패했습니다.");
 }

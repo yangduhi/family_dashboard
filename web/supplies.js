@@ -1,11 +1,18 @@
 const kst = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul", dateStyle: "short" });
 const clock = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const states = { READY: "준비물 있음", EMPTY: "준비물 없음", NEEDS_REVIEW: "확인 필요", AUTH_REQUIRED: "키즈노트 재인증 필요", PENDING: "갱신 대기" };
+// @generated:start domain-spec:supplies-constants
 const deadlines = new Set(["PENDING", "ON_TIME", "LATE", "MISSED"]);
+const blockers = new Set(["DAILY_LIVE_DISABLED", "RELEASE_APPROVAL_MISSING", "LOGIN_PROOF_MISSING", "SOURCE_PROOF_MISSING", "SOURCE_PROOF_UNVERIFIED", "DAILY_CHECK_FAILED"]);
+const EVENING_PREVIEW_HOUR_KST = 20;
+const MAX_SUPPLIES_ITEMS = 200;
+const MAX_BULLETINS = 20;
+const MAX_PREPARATIONS = 25;
+// @generated:end domain-spec:supplies-constants
 const sources = { report: "알림장", notice: "공지", calendar: "월간행사표" };
 const ready = (state) => state === "READY" || state === "EMPTY";
 const date = (value) => {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || Number(value.slice(0, 4)) < 1) return false;
   const parsed = new Date(value + "T00:00:00Z");
   return Number.isFinite(parsed.valueOf()) && parsed.toISOString().startsWith(value);
 };
@@ -31,11 +38,10 @@ function calendarMonthFor(targetDate, offset) {
 }
 
 function validPreparations(items) {
-  if (!Array.isArray(items) || items.length < 1 || items.length > 25) return false;
+  if (!Array.isArray(items) || items.length < 1 || items.length > MAX_PREPARATIONS) return false;
   const seen = new Set();
   for (const item of items) {
-    if (!hasOnlyKeys(item, ["label", "dueDate"]) || typeof item.label !== "string" ||
-        !item.label.trim() || [...item.label].length > 160 ||
+    if (!hasOnlyKeys(item, ["label", "dueDate"]) || !text(item.label, 160) ||
         (Object.hasOwn(item, "dueDate") && !date(item.dueDate))) return false;
     const key = JSON.stringify([item.label, item.dueDate]);
     if (seen.has(key)) return false;
@@ -50,7 +56,7 @@ export function validateMonthlyCalendar(calendar, targetDate, monthOffset = 0) {
       !Array.isArray(calendar.events) || (calendar.status === "PENDING" && calendar.events.length)) return false;
   return calendar.events.every(row => hasOnlyKeys(row, ["date", "title", "audience", "time", "preparations", "ageOneParticipation"]) &&
     date(row.date) && row.date.startsWith(calendar.month + "-") &&
-    typeof row.title === "string" && row.title.trim().length > 0 && [...row.title].length <= 160 &&
+    text(row.title, 160) &&
     typeof row.audience === "string" && Object.hasOwn(calendarAudiences, row.audience) &&
     (!Object.hasOwn(row, "preparations") || validPreparations(row.preparations)) &&
     (!Object.hasOwn(row, "ageOneParticipation") || (row.ageOneParticipation === "CONFIRMED" && row.audience !== "OTHER")) &&
@@ -68,9 +74,6 @@ function validBulletin(row) {
     (row.date === null || date(row.date)) && date(row.sourceDate) &&
     text(row.title, 160) && text(row.detail, 400, 0);
 }
-const blockers = new Set(["DAILY_LIVE_DISABLED", "RELEASE_APPROVAL_MISSING", "LOGIN_PROOF_MISSING",
-  "SOURCE_PROOF_MISSING", "SOURCE_PROOF_UNVERIFIED", "DAILY_CHECK_FAILED"]);
-
 const seoulHour = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Asia/Seoul", hour: "2-digit", hourCycle: "h23",
 });
@@ -80,13 +83,13 @@ function nextIsoDate(value) {
 function expectedBoardDate(nowMs) {
   const d = new Date(nowMs);
   const day = kst.format(d);
-  return Number(seoulHour.format(d)) >= 20 ? nextIsoDate(day) : day;
+  return Number(seoulHour.format(d)) >= EVENING_PREVIEW_HOUR_KST ? nextIsoDate(day) : day;
 }
 function isValidTargetDateForServerTime(targetDate, serverMs) {
   const d = new Date(serverMs);
   const day = kst.format(d);
   if (targetDate === day) return true;
-  return Number(seoulHour.format(d)) >= 20 && targetDate === nextIsoDate(day);
+  return Number(seoulHour.format(d)) >= EVENING_PREVIEW_HOUR_KST && targetDate === nextIsoDate(day);
 }
 
 export function validateSupplies(data) {
@@ -101,7 +104,7 @@ export function validateSupplies(data) {
       !deadlines.has(data.deadlineState) || data.complete !== ready(data.state) ||
       !stamp(data.evaluatedAt) || Date.parse(data.evaluatedAt) > Date.parse(data.serverNow) || !reason(data.reasonCode) ||
       ![data.checkedAt, data.publishedAt].every((value) => value === null || stamp(value)) ||
-      !Array.isArray(data.items) || data.items.length > 200) return false;
+      !Array.isArray(data.items) || data.items.length > MAX_SUPPLIES_ITEMS) return false;
   if (ready(data.state) && (!data.checkedAt || !data.publishedAt)) return false;
   const prevTargetDate = new Date(Date.parse(data.targetDate + "T00:00:00Z") - 86400_000).toISOString().slice(0, 10);
   const eveningWindowStart = Date.parse(prevTargetDate + "T20:00:00+09:00");
@@ -135,7 +138,7 @@ export function validateSupplies(data) {
         !issueKeys.every(key => Number.isSafeInteger(assessment.documentIssues[key]) && assessment.documentIssues[key] >= 0) ||
         (data.state === "EMPTY" && (assessment.blockers.length || issueKeys.some(key => assessment.documentIssues[key] > 0)))) return false;
   }
-  if (data.bulletins !== undefined && (!Array.isArray(data.bulletins) || data.bulletins.length > 20 ||
+  if (data.bulletins !== undefined && (!Array.isArray(data.bulletins) || data.bulletins.length > MAX_BULLETINS ||
       !data.bulletins.every(row => validBulletin(row) && row.sourceDate <= data.targetDate))) return false;
   if (data.weekPreparations !== undefined && (!Array.isArray(data.weekPreparations) ||
       !data.weekPreparations.every(row => validBulletin(row) && row.kind === "PREPARATION" && row.date &&
@@ -176,10 +179,14 @@ function textElement(tag, text, className) {
 
 // targetDate and serverTime refer to the same Seoul day (or D+1 evening preview after 20:00 KST).
 export function schoolWeek(targetDate, serverTime) {
+  if (!date(targetDate)) return [];
+  if (typeof serverTime !== "number" && typeof serverTime !== "string" && !(serverTime instanceof Date)) return [];
+  const instant = serverTime instanceof Date ? serverTime.getTime() : Number(serverTime);
+  if (!Number.isFinite(instant)) return [];
   const day = new Date(targetDate + "T00:00:00Z");
   const mondayOffset = (day.getUTCDay() + 6) % 7;
   const nextWeek = mondayOffset >= 5 ||
-    (mondayOffset === 4 && Number(seoulHour.format(serverTime)) >= 20);
+    (mondayOffset === 4 && Number(seoulHour.format(instant)) >= EVENING_PREVIEW_HOUR_KST);
   day.setUTCDate(day.getUTCDate() - mondayOffset + (nextWeek ? 7 : 0));
   return Array.from({ length: 5 }, () => {
     const value = day.toISOString().slice(0, 10);
@@ -226,7 +233,7 @@ function requiredSupplyText(value) {
 }
 
 // Apply the household rule once, after validating the source response.
-function familySupplies(data) {
+export function familySupplies(data) {
   data.items = data.reasonCode === "PLANNED_RECHECK_PENDING" ? [] : data.items.flatMap(item => {
     const label = requiredSupplyText(item.label);
     // A condition or quantity cannot be discarded without changing the instruction.
@@ -731,6 +738,129 @@ function start() {
   });
   setInterval(expireDate, 1000);
   refresh();
+}
+
+export function createSuppliesController({
+  endpoint = "./api/supplies/today",
+  fetchImpl = globalThis.fetch?.bind(globalThis),
+  now = Date.now,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+  onUpdate = () => {},
+} = {}) {
+  let current = null;
+  let mode = "checking";
+  let pending;
+  let suspended = false;
+  let activeRequest;
+  let observedServerTime = 0;
+  let observedWeekTime = 0;
+  let observedClientTime = 0;
+
+  function update(next, nextMode) {
+    current = next;
+    mode = nextMode;
+    onUpdate({ data: current, mode, observedServerTime, observedWeekTime, observedClientTime });
+  }
+
+  function nextRefreshDelay() {
+    const nowMs = observedServerTime ? observedServerTime + Math.max(0, now() - observedClientTime) : now();
+    const kstNow = new Date(nowMs + 9 * 3600_000);
+    const hm = kstNow.getUTCHours() * 60 + kstNow.getUTCMinutes();
+    const inUpdateWindow = (hm >= 20 * 60 + 20 && hm <= 21 * 60 + 10) || (hm >= 5 * 60 + 50 && hm <= 6 * 60 + 15);
+    if (mode !== "result" || !ready(current?.state) || inUpdateWindow) return 2 * 60 * 1000;
+    return 15 * 60 * 1000;
+  }
+
+  function onConnectionFailure() {
+    if (mode === "auth") return;
+    if (ready(current?.state)) update(current, "stale");
+    else update(null, "connect");
+  }
+
+  async function refresh() {
+    if (activeRequest || suspended) return;
+    clearTimer(pending);
+    const request = new AbortController();
+    activeRequest = request;
+    const startedAt = now();
+    const timeout = setTimer(() => {
+      if (activeRequest !== request) return;
+      request.abort();
+      onConnectionFailure();
+      activeRequest = null;
+      if (!suspended) pending = setTimer(refresh, nextRefreshDelay());
+    }, 8000);
+    let receivedResponse = false;
+    try {
+      const response = await fetchImpl(endpoint, {
+        cache: "no-store", credentials: "same-origin", redirect: "manual", signal: request.signal,
+        headers: { Accept: "application/json" },
+      });
+      if (suspended || activeRequest !== request) return;
+      receivedResponse = true;
+      if ([401, 403].includes(response.status) || response.type === "opaqueredirect" || response.redirected) {
+        update(null, "auth");
+      } else if (response.status >= 500) {
+        onConnectionFailure();
+      } else if (!response.ok || !/^application\/json\b/i.test(response.headers.get("content-type") ?? "")) {
+        update(null, "connect");
+      } else {
+        const data = await response.json();
+        if (suspended || activeRequest !== request) return;
+        if (!validateSupplies(data)) return update(null, "connect");
+        if (current && (Date.parse(data.evaluatedAt) < Date.parse(current.evaluatedAt) ||
+            (data.publishedAt && current.publishedAt && Date.parse(data.publishedAt) < Date.parse(current.publishedAt)))) {
+          return onConnectionFailure();
+        }
+        const receivedAt = now();
+        const duration = receivedAt - startedAt;
+        const elapsed = Math.max(0, receivedAt - observedClientTime);
+        const previousEstimate = observedServerTime ? observedServerTime + elapsed : 0;
+        const serverTime = Math.max(Date.parse(data.serverNow) + duration, previousEstimate);
+        if (duration < 0 || !isValidTargetDateForServerTime(data.targetDate, serverTime)) return update(null, "connect");
+        observedWeekTime = Math.max(Date.parse(data.serverNow), observedWeekTime ? observedWeekTime + elapsed : 0);
+        observedServerTime = serverTime;
+        observedClientTime = receivedAt;
+        if (data.state === "AUTH_REQUIRED" || !validateMonthlyCalendar(data.monthlyCalendar, data.targetDate)) delete data.monthlyCalendar;
+        if (data.state === "AUTH_REQUIRED" || !validateMonthlyCalendar(data.nextMonthlyCalendar, data.targetDate, 1)) delete data.nextMonthlyCalendar;
+        if (data.state === "AUTH_REQUIRED") {
+          delete data.bulletins;
+          delete data.weekPreparations;
+        }
+        update(familySupplies(data), "result");
+      }
+    } catch {
+      if (!suspended && activeRequest === request) {
+        if (receivedResponse) update(null, "connect");
+        else onConnectionFailure();
+      }
+    } finally {
+      clearTimer(timeout);
+      if (activeRequest === request) {
+        activeRequest = null;
+        if (!suspended) pending = setTimer(refresh, nextRefreshDelay());
+      }
+    }
+  }
+
+  function suspend() {
+    suspended = true;
+    clearTimer(pending);
+    activeRequest?.abort();
+    activeRequest = null;
+    update(null, "checking");
+  }
+
+  function resume() {
+    suspended = false;
+    refresh();
+  }
+
+  return {
+    refresh, suspend, resume, nextRefreshDelay,
+    getSnapshot: () => ({ current, mode, observedServerTime, observedWeekTime, observedClientTime }),
+  };
 }
 
 if (typeof document !== "undefined" && document.documentElement.dataset.suppliesEnabled === "true") start();

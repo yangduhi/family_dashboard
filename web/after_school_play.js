@@ -93,7 +93,10 @@ function countMark(outline) {
   return mark;
 }
 
-export function createAfterSchoolPlay(root, { attachHoldBehavior, playSound, prepareWords }) {
+export function createAfterSchoolPlay(root, {
+  attachHoldBehavior, playSound, prepareWords,
+  readPlay = readAfterSchoolPlay, advancePlay = advanceAfterSchoolPlay,
+}) {
   let day;
   let pending = Promise.resolve();
 
@@ -155,7 +158,7 @@ export function createAfterSchoolPlay(root, { attachHoldBehavior, playSound, pre
           if (day !== dayKey) return;
           let result;
           try {
-            result = await advanceAfterSchoolPlay(dayKey, goals, index, reset);
+            result = await advancePlay(dayKey, goals, index, reset);
           } catch {
             if (day !== dayKey || root.hidden) return;
             error.hidden = false;
@@ -209,7 +212,7 @@ export function createAfterSchoolPlay(root, { attachHoldBehavior, playSound, pre
     pending = pending.then(async () => {
       if (day !== dayKey) return;
       try {
-        counts = await readAfterSchoolPlay(dayKey, goals);
+        counts = await readPlay(dayKey, goals);
         if (day === dayKey) refreshCards.forEach(refresh => refresh());
       } catch { /* The next tap can retry storage. */ }
     });

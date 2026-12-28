@@ -1,0 +1,104 @@
+{
+  "themes": [
+    "babyshark",
+    "pororo",
+    "tayo",
+    "numberblocks",
+    "numberblocks610",
+    "carbot"
+  ],
+  "routines": {
+    "ids": ["morning", "after_school"],
+    "morningStepIds": ["step1", "step2", "step3", "step4"],
+    "afterSchoolStepIds": ["shoes_away", "outerwear_away", "bag_away", "wash_hands"],
+    "skippableAfterSchoolStepId": "outerwear_away"
+  },
+  "fixedLocation": {
+    "id": "gangdong-sangil",
+    "name": "서울 강동구 상일동",
+    "lat": 37.5566,
+    "lon": 127.1654
+  },
+  "defaults": {
+    "theme": "babyshark",
+    "childName": "친구야",
+    "legacyReplacedChildName": "우리 딸",
+    "schoolLabel": "어린이집",
+    "departureTime": "08:50",
+    "prepStartTime": "07:50"
+  },
+  "limits": {
+    "maxBodyBytes": 5000000,
+    "maxRevision": 9007199254740991,
+    "maxImageLength": 2000000,
+    "childNameMaxLength": 20,
+    "schoolLabelMaxLength": 20,
+    "locationIdMaxLength": 32,
+    "locationNameMaxLength": 40,
+    "maxZipEntryBytes": 52428800
+  },
+  "patterns": {
+    "time": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+    "date": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+    "dataImageUrl": "^data:image/[A-Za-z0-9.+-]+(?:;[^,\\r\\n]*)?,[^\\r\\n]*(?![\\s\\S])",
+    "mediaRecordIdForbiddenPrefix": "^(?!(?:[bB][lL][oO][bB]|[dD][aA][tT][aA]):)"
+  },
+  "supplies": {
+    "schemaVersion": 1,
+    "states": ["READY", "EMPTY", "NEEDS_REVIEW", "AUTH_REQUIRED", "PENDING"],
+    "deadlineStates": ["PENDING", "ON_TIME", "LATE", "MISSED"],
+    "sourceTypes": ["report", "notice", "calendar"],
+    "calendarAudiences": ["AGE_ONE", "INCLUDES_ONE", "SHARED", "OTHER", "UNCONFIRMED"],
+    "calendarStatuses": ["AVAILABLE", "NEEDS_REVIEW", "PENDING"],
+    "bulletinKinds": ["EVENT", "PREPARATION", "INFORMATION"],
+    "bulletinStatuses": ["VERIFIED", "REVIEW_REQUIRED"],
+    "blockers": [
+      "DAILY_LIVE_DISABLED",
+      "RELEASE_APPROVAL_MISSING",
+      "LOGIN_PROOF_MISSING",
+      "SOURCE_PROOF_MISSING",
+      "SOURCE_PROOF_UNVERIFIED",
+      "DAILY_CHECK_FAILED"
+    ],
+    "documentIssueKeys": [
+      "unread",
+      "detailUnverified",
+      "attachmentUnverified",
+      "instructionsUnverified"
+    ],
+    "attemptStatuses": ["RUNNING", "SUCCEEDED", "FAILED"],
+    "eveningPreviewHourKst": 20,
+    "maxItems": 200,
+    "maxBulletins": 20,
+    "maxPreparations": 25,
+    "titleMaxLength": 160,
+    "detailMaxLength": 400,
+    "labelMaxLength": 200,
+    "quantityMaxLength": 80,
+    "conditionMaxLength": 1000
+  },
+  "weather": {
+    "forecastMaxAgeMs": 10800000,
+    "tomorrowHours": [9, 12, 15, 18],
+    "commuteHours": [9, 16],
+    "kstOffsetMs": 32400000,
+    "utcOffsetSeconds": 32400,
+    "timezone": "Asia/Seoul",
+    "source": "Open-Meteo",
+    "tempMinC": -100,
+    "tempMaxC": 100,
+    "rainMinPct": 0,
+    "rainMaxPct": 100,
+    "codeGroups": [
+      [[0], "☀️", "맑음"],
+      [[1, 2], "⛅", "구름 조금"],
+      [[3], "☁️", "흐림"],
+      [[45, 48], "🌫️", "안개"],
+      [[51, 53, 55, 56, 57], "🌧️", "이슬비"],
+      [[61, 63, 65, 66, 67], "🌧️", "비"],
+      [[71, 73, 75, 77, 85, 86], "❄️", "눈"],
+      [[80, 81, 82], "🌦️", "소나기"],
+      [[95, 96, 99], "⛈️", "뇌우"]
+    ]
+  }
+}

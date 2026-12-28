@@ -42,8 +42,14 @@ export function resolveThemeStampUrl(state, themeId = state?.theme) {
   return themeStamp || custom.stamp || null;
 }
 
+function asString(value) {
+  if (typeof value === "string") return value;
+  if (value == null || typeof value === "symbol") return "";
+  try { return String(value); } catch { return ""; }
+}
+
 function parseMinutesOfDay(hhmm) {
-  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(hhmm || ""));
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(asString(hhmm));
   if (!match) return 8 * 60 + 50;
   return Number(match[1]) * 60 + Number(match[2]);
 }
@@ -94,7 +100,7 @@ function airQualityDisplay(pm25, pm10) {
 }
 
 function formatKoreanTimeLabel(hhmm) {
-  const [hStr, mStr] = String(hhmm || "08:50").split(":");
+  const [hStr, mStr] = (asString(hhmm) || "08:50").split(":");
   const h = Number(hStr);
   const period = h < 12 ? "오전" : "오후";
   const h12 = h % 12 === 0 ? 12 : h % 12;
@@ -377,8 +383,8 @@ function setupShellUpdates({ html, parentDialog }) {
   return update;
 }
 
-async function initDashboardApp() {
-  const now = new Date();
+async function initDashboardApp(ports = {}) {
+  const now = ports.now ? ports.now() : new Date();
   const dateKey = seoulDateKey(now);
   const defaults = { childName: DEFAULT_CHILD_NAME };
   let bootError;
@@ -394,7 +400,7 @@ async function initDashboardApp() {
   let context = initial.context;
   let routine, run, view, state, feedback;
   const systemMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-  const stampAudio = createStampAudio();
+  const stampAudio = (ports.createStampAudio ?? createStampAudio)();
   const afterSchoolPlay = createAfterSchoolPlay(document.querySelector("#after-school-play"), {
     attachHoldBehavior,
     playSound: (action, value) => { if (state.soundEnabled) void stampAudio.learning(action, value); },
@@ -634,8 +640,14 @@ async function initDashboardApp() {
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed?.locationId === FIXED_LOCATION.id && (parsed.source === undefined || parsed.source === "Open-Meteo")) {
-          const data = key === WEATHER_CACHE_KEY ? routineWeather.normalizeWeatherCache(parsed) : parsed;
-          return { ...data, cached: true };
+          if (key === WEATHER_CACHE_KEY) {
+            const data = routineWeather.normalizeWeatherCache(parsed);
+            return data ? { ...data, cached: true } : null;
+          }
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.date === "string"
+              && parsed.byHour && typeof parsed.byHour === "object" && !Array.isArray(parsed.byHour)) {
+            return { ...parsed, cached: true };
+          }
         }
       }
     } catch {

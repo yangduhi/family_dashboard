@@ -118,7 +118,6 @@ export function validateStateV2(document, code = "INVALID_STORED_STATE") {
   }
   return document;
 }
-export const validateStoredState = validateStateV2;
 export function emptyEffects() {
   return { stampStepId: null, undoStepId: null, completionStepIds: [], playFinale: false };
 }

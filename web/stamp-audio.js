@@ -10,9 +10,13 @@ const CLIPS = {
 const SEQUENCE_END_SECONDS = 1.67;
 const LEARNING_NOTES = [392, 440, 494, 523, 587, 659, 698, 784, 880, 988];
 
-export function createStampAudio() {
-  const AudioContext = window.AudioContext || window.webkitAudioContext;
-  const OfflineAudioContext = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+export function createStampAudio(ports = {}) {
+  const getAudioContext = () => ports.AudioContextImpl ?? globalThis.window?.AudioContext ?? globalThis.window?.webkitAudioContext;
+  const getOfflineAudioContext = () => ports.OfflineAudioContextImpl ?? globalThis.window?.OfflineAudioContext ?? globalThis.window?.webkitOfflineAudioContext;
+  const fetchImpl = (...args) => (ports.fetchImpl ?? globalThis.fetch)(...args);
+  const nowMs = () => (ports.now ?? (() => globalThis.performance.now()))();
+  const isHidden = () => (ports.isHidden ?? (() => Boolean(globalThis.document?.hidden)))();
+  const baseUrl = ports.moduleUrl ?? import.meta.url;
   const sources = new Set();
   let context;
   let playback = 0;
@@ -20,11 +24,12 @@ export function createStampAudio() {
 
   // Decode the short clips before a gesture without opening an audible audio context.
   async function decodeClip(path) {
-    if (!AudioContext || !OfflineAudioContext) return null;
+    const OfflineAudioContext = getOfflineAudioContext();
+    if (!getAudioContext() || !OfflineAudioContext) return null;
     try {
-      const url = new URL(path, import.meta.url);
-      url.search = new URL(import.meta.url).search;
-      const response = await fetch(url);
+      const url = new URL(path, baseUrl);
+      url.search = new URL(baseUrl).search;
+      const response = await fetchImpl(url);
       if (!response.ok) return null;
       const decoder = new OfflineAudioContext(1, 1, 24_000);
       return await decoder.decodeAudioData(await response.arrayBuffer());
@@ -62,7 +67,8 @@ export function createStampAudio() {
   }
 
   async function unlock() {
-    if (!AudioContext || document.hidden) return;
+    const AudioContext = getAudioContext();
+    if (!AudioContext || isHidden()) return;
     try {
       context ||= new AudioContext();
       if (context.state !== "running") await context.resume();
@@ -71,16 +77,17 @@ export function createStampAudio() {
 
   async function play(cues) {
     stop();
-    if (!AudioContext || document.hidden) return;
+    const AudioContext = getAudioContext();
+    if (!AudioContext || isHidden()) return;
     const token = playback;
-    const pressedAt = performance.now();
+    const pressedAt = nowMs();
     try {
       context ||= new AudioContext();
       // Call resume during the button gesture, including the first stamp after launch.
       const unlocked = context.state === "running" ? undefined : context.resume();
       const [, clips] = await Promise.all([unlocked, ready]);
-      const elapsed = (performance.now() - pressedAt) / 1000;
-      if (token !== playback || document.hidden || elapsed > 0.22) return;
+      const elapsed = (nowMs() - pressedAt) / 1000;
+      if (token !== playback || isHidden() || elapsed > 0.22) return;
       const now = context.currentTime;
       for (const [name, end] of cues) {
         const buffer = clips[name];
@@ -95,14 +102,15 @@ export function createStampAudio() {
 
   async function learning(action, value = 1) {
     stop();
-    if (!AudioContext || document.hidden) return;
+    const AudioContext = getAudioContext();
+    if (!AudioContext || isHidden()) return;
     const token = playback;
-    const pressedAt = performance.now();
+    const pressedAt = nowMs();
     const utterance = action === "word" && WORD_VOICE[value];
     try {
       context ||= new AudioContext();
       if (context.state !== "running") await context.resume();
-      if (token !== playback || document.hidden) return;
+      if (token !== playback || isHidden()) return;
       const note = LEARNING_NOTES[value - 1];
       const cues = action === "win" ? [[note, 0, .08], [659, .09, .12], [784, .18, .13], [1047, .28, .15]]
         : action === "count" ? [[note, 0, .09]]
@@ -129,7 +137,7 @@ export function createStampAudio() {
       }
       if (utterance) {
         const buffer = await prepareWords();
-        if (!buffer || token !== playback || document.hidden || performance.now() - pressedAt > 1200) return;
+        if (!buffer || token !== playback || isHidden() || nowMs() - pressedAt > 1200) return;
         const [startSample, length] = utterance;
         playClip(buffer, Math.max(now + .18, context.currentTime), startSample / WORD_VOICE_RATE, length / WORD_VOICE_RATE);
       }

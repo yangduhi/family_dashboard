@@ -7,6 +7,7 @@
 - 프로젝트 검증과 로컬 서버는 `.venv/Scripts/python.exe`를 사용합니다. 개발 의존성은 `pyproject.toml`을 따릅니다.
 
 ## 2. 코드와 브라우저 검증
+- 단일 도메인 스키마 동기화는 `python -m app.domain_sync --check`, 무네트워크·무디스크·고정 시계 핵심 스위트는 `tests/test_fast_core.py` 및 `tests/test_core_deterministic.mjs`로 확인합니다. 재구현 기준 명세는 [CLEAN_ROOM_SPEC](CLEAN_ROOM_SPEC.md)입니다.
 - 프로젝트 루트에서 `python -m pytest tests -q -p no:cacheprovider`를 실행합니다. 필수 체크는 `fullstack_smoke`입니다.
 - `tests/test_fullstack.py`는 상태·JSON Schema·Node 소비 계약·루프백 HTTP/API·배포 워크플로와 서비스 워커 계약을 확인합니다.
 - `tests/test_browser_e2e.py`는 Playwright Chromium에서 차일드 락·터치 해제·테마 영속성·효과음과 움직임 감소를 확인합니다. 모킹한 날씨 결과를 실제 기상 API 검증으로 확대하지 않습니다.

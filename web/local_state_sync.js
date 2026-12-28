@@ -9,8 +9,9 @@
  */
 
 export function isLocalServerHost(hostname) {
+  if (typeof hostname !== "string") return false;
   if (hostname === "localhost" || hostname === "127.0.0.1") return true;
-  const parts = hostname?.split(".");
+  const parts = hostname.split(".");
   if (parts?.length !== 4 || !parts.every(part => /^\d{1,3}$/.test(part) && Number(part) <= 255)) return false;
   const [a, b] = parts.map(Number);
   return a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
@@ -25,10 +26,14 @@ const sameJSON = (a, b) => a === b || (object(a) && object(b)
   || (Array.isArray(a) && Array.isArray(b) && a.length === b.length
     && a.every((value, index) => sameJSON(value, b[index])));
 
+const defaultRandomHex = () => Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)),
+  (byte) => byte.toString(16).padStart(2, "0")).join("");
+
 export function createLocalStateSync({
   storage, validateDocument, migrateLegacyState,
   fetchImpl = globalThis.fetch?.bind(globalThis), location = globalThis.location,
   onStatus = () => {}, requestTimeoutMs = 10000,
+  randomHex = defaultRandomHex, setTimer = setTimeout, clearTimer = clearTimeout,
 }) {
   let status = { available: false, paused: false, serverRevision: null, error: null };
   let bootPromise = null;
@@ -84,7 +89,7 @@ export function createLocalStateSync({
     const controller = new AbortController();
     let timer;
     const timeout = new Promise((resolve, reject) => {
-      timer = setTimeout(() => {
+      timer = setTimer(() => {
         reject(new Error("MIRROR_UNAVAILABLE"));
         controller.abort();
       }, Number.isFinite(requestTimeoutMs) && requestTimeoutMs > 0 ? requestTimeoutMs : 10000);
@@ -105,7 +110,7 @@ export function createLocalStateSync({
         return response.json();
       })()]);
     } finally {
-      clearTimeout(timer);
+      clearTimer(timer);
     }
   }
 
@@ -174,8 +179,7 @@ export function createLocalStateSync({
         }
         // Persist uncertainty before sending. A closed tab must not silently resume
         // after the server accepted a write whose response the tab never received.
-        const operationId = Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)),
-          (byte) => byte.toString(16).padStart(2, "0")).join("");
+        const operationId = randomHex();
         await saveMeta(true, status.serverRevision, "SYNC_IN_FLIGHT", persisted, operationId);
         const reservation = clone(metadata);
         const remote = envelope(await request("./api/v2/state", {
