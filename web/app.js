@@ -304,6 +304,7 @@ function setupShellUpdates({ html, parentDialog }) {
   const worker = navigator.serviceWorker;
   let registration;
   let pending;
+  let hadController = Boolean(worker.controller);
 
   function installedVersion(controller) {
     return new Promise((resolve) => {
@@ -367,13 +368,42 @@ function setupShellUpdates({ html, parentDialog }) {
     if (registration) registration.update().catch(() => {});
     else worker.register("./sw.js", { scope: "./", updateViaCache: "none" }).then((result) => {
       registration = result;
+      registration.addEventListener("updatefound", () => {
+        const installing = registration.installing;
+        installing?.addEventListener("statechange", () => {
+          if (installing.state === "redundant") void checkVersion();
+        });
+      });
       if (worker.controller) void checkVersion();
     }).catch(() => {});
   }
 
-  worker.addEventListener("controllerchange", checkVersion);
+  let hadController = Boolean(worker.controller);
+  worker.addEventListener("controllerchange", () => {
+    const upgraded = hadController;
+    hadController = Boolean(worker.controller);
+    if (upgraded && !document.querySelector("dialog[open]")) {
+      location.replace(new URL("./", location.href));
+      return;
+    }
+    void checkVersion();
+  });
   checkButton.addEventListener("click", update);
-  updateButton.addEventListener("click", () => location.replace(new URL("./", location.href)));
+  updateButton.addEventListener("click", async () => {
+    updateButton.disabled = true;
+    updateButton.textContent = "적용 중…";
+    try {
+      await registration?.update().catch(() => {});
+      const installed = await installedVersion(worker.controller).catch(() => null);
+      if (!installed || installed === release) {
+        const keys = await caches.keys().catch(() => []);
+        await Promise.all(keys.filter((k) => k.startsWith("family-dashboard:")).map((k) => caches.delete(k)));
+        if (registration) await registration.unregister().catch(() => {});
+      }
+    } finally {
+      location.replace(new URL("./", location.href));
+    }
+  });
   document.addEventListener("visibilitychange", update);
   window.addEventListener("pageshow", update);
   window.addEventListener("online", update);

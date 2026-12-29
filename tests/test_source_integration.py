@@ -215,9 +215,10 @@ def test_downstream_shell_overlay_anchors_remain_unique():
     app_single_anchors = [
         'visible && navigator.onLine ? deployedVersion(request.signal).catch(() => null) : null,',
         'if (installed) updateButton.hidden = installed === release;',
-        'registration = result;\n      if (worker.controller) void checkVersion();',
-        'worker.addEventListener("controllerchange", checkVersion);',
-        'updateButton.addEventListener("click", () => location.replace(new URL("./", location.href)));',
+        'registration.addEventListener("updatefound", () => {',
+        'worker.addEventListener("controllerchange", () => {',
+        'if (upgraded && !document.querySelector("dialog[open]")) {',
+        'updateButton.addEventListener("click", async () => {',
     ]
     for anchor in app_single_anchors:
         assert app.count(anchor) == 1, f"app.js anchor match count != 1 ({app.count(anchor)}): {anchor!r}"
