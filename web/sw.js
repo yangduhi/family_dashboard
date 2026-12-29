@@ -92,6 +92,7 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("message", (event) => {
   if (event.data === "family-dashboard-release") event.ports[0]?.postMessage(CACHE_VERSION);
+  else if (event.data === "family-dashboard-skip-waiting") void self.skipWaiting();
 });
 
 async function navigate(request) {

@@ -365,9 +365,12 @@ function setupShellUpdates({ html, parentDialog }) {
   function update() {
     if (document.hidden) return;
     void checkVersion();
-    if (registration) registration.update().catch(() => {});
-    else worker.register("./sw.js", { scope: "./", updateViaCache: "none" }).then((result) => {
+    if (registration) {
+      if (registration.waiting) registration.waiting.postMessage("family-dashboard-skip-waiting");
+      registration.update().catch(() => {});
+    } else worker.register("./sw.js", { scope: "./", updateViaCache: "none" }).then((result) => {
       registration = result;
+      if (registration.waiting) registration.waiting.postMessage("family-dashboard-skip-waiting");
       registration.addEventListener("updatefound", () => {
         const installing = registration.installing;
         installing?.addEventListener("statechange", () => {
@@ -378,7 +381,6 @@ function setupShellUpdates({ html, parentDialog }) {
     }).catch(() => {});
   }
 
-  let hadController = Boolean(worker.controller);
   worker.addEventListener("controllerchange", () => {
     const upgraded = hadController;
     hadController = Boolean(worker.controller);
@@ -393,6 +395,7 @@ function setupShellUpdates({ html, parentDialog }) {
     updateButton.disabled = true;
     updateButton.textContent = "적용 중…";
     try {
+      if (registration?.waiting) registration.waiting.postMessage("family-dashboard-skip-waiting");
       await registration?.update().catch(() => {});
       const installed = await installedVersion(worker.controller).catch(() => null);
       if (!installed || installed === release) {

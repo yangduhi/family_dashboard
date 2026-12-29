@@ -276,8 +276,10 @@ def test_required_new_asset_retry_and_both_modes_after_browser_restart(tmp_path,
               });
             }""", arg=version)
             if old:
-                expect(page.locator("#shell-update")).to_be_visible()
-                page.locator("#shell-update").tap()
+                # Shells with controllerchange auto-reload advance immediately when no dialog is open.
+                if page.locator('meta[name="family-dashboard-release"]').get_attribute("content") == old_version:
+                    expect(page.locator("#shell-update")).to_be_visible()
+                    page.locator("#shell-update").tap()
             else:
                 page.goto(origin)
             expect(page.locator('meta[name="family-dashboard-release"]')).to_have_attribute("content", version)

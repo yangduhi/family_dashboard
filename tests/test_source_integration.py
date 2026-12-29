@@ -208,6 +208,7 @@ def test_downstream_shell_overlay_anchors_remain_unique():
     sw_single_anchors = [
         '  "./supplies.js",',
         'if (!html.includes(\'<meta name="family-dashboard-shell" content="2">\')) return online;',
+        'else if (event.data === "family-dashboard-skip-waiting") void self.skipWaiting();',
     ]
     for anchor in sw_single_anchors:
         assert sw.count(anchor) == 1, f"sw.js anchor match count != 1 ({sw.count(anchor)}): {anchor!r}"
@@ -216,10 +217,14 @@ def test_downstream_shell_overlay_anchors_remain_unique():
         'visible && navigator.onLine ? deployedVersion(request.signal).catch(() => null) : null,',
         'if (installed) updateButton.hidden = installed === release;',
         'registration.addEventListener("updatefound", () => {',
+        'if (installing.state === "redundant") void checkVersion();',
         'worker.addEventListener("controllerchange", () => {',
         'if (upgraded && !document.querySelector("dialog[open]")) {',
         'updateButton.addEventListener("click", async () => {',
     ]
     for anchor in app_single_anchors:
         assert app.count(anchor) == 1, f"app.js anchor match count != 1 ({app.count(anchor)}): {anchor!r}"
+    # Guard against posting to the retiring controller on "installed" statechange, which can stall skipWaiting activation.
+    assert 'installing.state === "installed"' not in app
+    assert 'registration.waiting.postMessage("family-dashboard-skip-waiting")' in app
 

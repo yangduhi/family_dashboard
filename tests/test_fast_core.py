@@ -294,11 +294,14 @@ def test_historical_bugs_pbt_and_trust_boundary_fuzzer():
 
 
 def test_validator_performance_and_spec_completeness():
+    import gc
+
     doc = _sample_v2(1)
-    for _ in range(50):
+    for _ in range(100):
         state_v2.validate_state_v2(doc)
+    gc.collect()
     runs = []
-    for _ in range(3):
+    for _ in range(5):
         t0 = time.perf_counter()
         for _ in range(500):
             state_v2.validate_state_v2(doc)

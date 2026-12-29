@@ -1189,7 +1189,7 @@ def test_future_empty_supply_days_wait_for_review_without_restoring_items(tmp_pa
 def test_installed_family_profile_updates_without_mixing_shell_files(tmp_path):
     source = ROOT / "web"
     template = re.search(r'^const CACHE_VERSION = "([^"]+)";$', (source / "sw.js").read_text(encoding="utf-8"), re.M)[1]
-    for version in ("test-old", "test-next"):
+    for version in ("test-old", "test-next", "test-auto"):
         directory = tmp_path / version
         shutil.copytree(source, directory)
         for file in directory.glob("*"):
@@ -1277,7 +1277,7 @@ def test_installed_family_profile_updates_without_mixing_shell_files(tmp_path):
 
             def open_settings():
                 # A fresh navigation can expose the release meta before the editor is wired.
-                expect(page.locator("#shell-release")).to_have_text(re.compile(r"가족 보드 · test-(old|next)"))
+                expect(page.locator("#shell-release")).to_have_text(re.compile(r"가족 보드 · test-(old|next|auto)"))
                 page.locator("#parent-lock-btn").focus()
                 page.keyboard.down("Space")
                 page.clock.fast_forward(3010)
@@ -1323,13 +1323,15 @@ def test_installed_family_profile_updates_without_mixing_shell_files(tmp_path):
             assert not errors
 
             release["fault"] = False
+            # Keep parent settings open so controllerchange defers auto-reload instead of discarding edits.
+            open_settings()
             page.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow'))")
             # A retry on a continuously open board also covers a reconnect during a failed install.
             page.clock.fast_forward(5 * 60 * 1000)
-            expect(page.locator("#shell-update")).to_be_visible()
-            open_settings()
             expect(status).to_have_text("새 버전 준비 완료")
+            expect(revision).to_have_attribute("content", "test-old")
             page.locator("#btn-close-dialog").click()
+            expect(page.locator("#shell-update")).to_be_visible()
             page.locator("#shell-update").tap()
             expect(revision).to_have_attribute("content", "test-next")
             open_settings()
@@ -1347,9 +1349,17 @@ def test_installed_family_profile_updates_without_mixing_shell_files(tmp_path):
             page.goto(origin + "?open=family&rev=test-next")
             expect(revision).to_have_attribute("content", "test-next")
             expect(page.locator("#supplies-button")).to_be_enabled()
+            # When no dialog is open, controllerchange auto-reloads straight into the newer shell without a manual tap.
+            release.update(directory="test-auto", fault=False)
+            page.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow'))")
+            expect(revision).to_have_attribute("content", "test-auto")
+            open_settings()
+            expect(status).to_have_text("최신 버전")
+            expect(page.locator("#shell-release")).to_have_text("가족 보드 · test-auto")
+            page.locator("#btn-close-dialog").click()
             context.set_offline(True)
             page.goto(origin, wait_until="domcontentloaded")
-            expect(revision).to_have_attribute("content", "test-next")
+            expect(revision).to_have_attribute("content", "test-auto")
             expect(page.locator("#clock-face")).to_be_visible()
             expect(page.locator("#supplies-button")).not_to_have_class(re.compile(r"\bhas-items\b"))
             page.locator("#supplies-button").tap()
