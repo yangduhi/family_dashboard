@@ -170,3 +170,55 @@ def test_canonical_public_response_variants_and_private_fields_are_bounded():
     invalid = copy.deepcopy(ready)
     invalid["items"][0]["originalUrl"] = "unsupported"
     assert not validator.is_valid(invalid)
+
+
+def test_downstream_shell_overlay_anchors_remain_unique():
+    """Guard exact single-match anchors required by downstream family shell stagers."""
+    supplies = (ROOT / "web/supplies.js").read_text(encoding="utf-8")
+    sw = (ROOT / "web/sw.js").read_text(encoding="utf-8")
+    app = (ROOT / "web/app.js").read_text(encoding="utf-8")
+
+    assert (
+        'if (!suspended) pending = setTimeout(refresh, nextRefreshDelay());' in supplies
+        or 'if (!suspended) pending = setTimeout(refresh, 30000);' in supplies
+    )
+
+    supplies_single_anchors = [
+        '  const eventsByDate = new Map();\n  let current = null;\n  let mode = "checking";\n  let pending;\n  let suspended = false;',
+        '    dialog.showModal();',
+        '"decisionSchemaVersion"] : [];',
+        '  const dialogGuidance = document.getElementById("kidsnote-guidance");',
+        '    dialogGuidance.textContent = guidance;',
+        '    const note = [checked, failure && "이전 확인 결과",',
+        '  return data.items.every(',
+        '  const list = document.getElementById("supplies-list");',
+        '    const hasNotices = bulletins.length > 0;',
+        '    const guidance = ',
+        'function labelFor(data, mode) {',
+        '    dialogGuidance.hidden = !guidance;',
+        '  let displayedMonday;',
+        '    weekDays.append(...dates.map(value => weekDayCell(value, data, notices.filter(row => row.date === value), activities)));',
+        '    list.hidden = todayTitle.hidden = !hasItems;',
+        '    section.append(textElement("strong", heading), textElement("small", audienceLabel(event)));\n    for (const label of labels) section.append(textElement("strong", label));',
+        '        preparation.hidden = !hasItems && rows.length === 0;',
+    ]
+    for anchor in supplies_single_anchors:
+        assert supplies.count(anchor) == 1, f"supplies.js anchor match count != 1 ({supplies.count(anchor)}): {anchor!r}"
+
+    sw_single_anchors = [
+        '  "./supplies.js",',
+        'if (!html.includes(\'<meta name="family-dashboard-shell" content="2">\')) return online;',
+    ]
+    for anchor in sw_single_anchors:
+        assert sw.count(anchor) == 1, f"sw.js anchor match count != 1 ({sw.count(anchor)}): {anchor!r}"
+
+    app_single_anchors = [
+        'visible && navigator.onLine ? deployedVersion(request.signal).catch(() => null) : null,',
+        'if (installed) updateButton.hidden = installed === release;',
+        'registration = result;\n      if (worker.controller) void checkVersion();',
+        'worker.addEventListener("controllerchange", checkVersion);',
+        'updateButton.addEventListener("click", () => location.replace(new URL("./", location.href)));',
+    ]
+    for anchor in app_single_anchors:
+        assert app.count(anchor) == 1, f"app.js anchor match count != 1 ({app.count(anchor)}): {anchor!r}"
+
